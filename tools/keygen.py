@@ -19,8 +19,12 @@ def key_material(xray_binary=None):
         for line in proc.stdout.splitlines():
             if ':' not in line: continue
             key,val=line.split(':',1)
-            if key.strip().lower() in ('private key','public key','password'):
-                values['private' if key.strip().lower() in ('private key','password') else 'public']=val.strip()
+            label = key.strip().lower()
+            normalized = label.replace(' ', '').replace('_', '')
+            if normalized in ('privatekey', 'private'):
+                values['private'] = val.strip()
+            elif normalized in ('publickey', 'password', 'password(publickey)'):
+                values['public'] = val.strip()
         if 'private' not in values or 'public' not in values:
             raise ValueError('Could not parse Xray x25519 output; version unsupported')
         for value in values.values():
