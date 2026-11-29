@@ -33,7 +33,7 @@ HOST_RE = re.compile(r"^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a
 MODES = ("auto", "packet-up", "stream-up", "stream-one")
 NODE_FIELDS = {"id", "role", "country", "publish", "address", "port", "public_key",
                "short_id", "sni", "path", "fingerprint", "mode", "spx", "host",
-               "x_padding_bytes", "extra"}
+               "x_padding_bytes", "extra", "backup"}
 
 
 class SubscriptionError(ValueError):
@@ -248,9 +248,17 @@ def validate_endpoints(data):
         if not isinstance(node, dict) or set(node) - NODE_FIELDS:
             _error("Invalid endpoint or unsupported fields; never include private keys",
                    "Некорректный узел или лишние поля. Не добавляйте приватные ключи.")
-        if node.get("role") != "entry" or node.get("publish") is not True or node.get("country") != "RU":
-            _error("Only explicitly published RU entry nodes can appear in subscriptions",
-                   "В подписке разрешены только явно опубликованные входящие узлы RU.")
+        # Preserve existing RU entry configuration unchanged. Independent foreign
+        # entry nodes require an explicit backup opt-in, never relay/exit nodes.
+        if node.get("role") != "entry" or node.get("publish") is not True:
+            _error("Only explicitly published entry nodes can appear in subscriptions",
+                   "В подписке разрешены только явно опубликованные входящие узлы.")
+        country = node.get("country")
+        backup = node.get("backup", False)
+        if (not isinstance(country, str) or not re.fullmatch(r"[A-Z]{2}", country)
+                or type(backup) is not bool or (country != "RU" and backup is not True)):
+            _error("Foreign entry nodes require explicit backup=true and ISO country code",
+                   "Для зарубежного входного узла обязательны backup=true и код страны из двух букв.")
         name = node.get("id")
         if not isinstance(name, str) or not LABEL_RE.fullmatch(name) or name in used:
             _error("Duplicate or invalid node ID", "Некорректный или повторяющийся ID узла.")
