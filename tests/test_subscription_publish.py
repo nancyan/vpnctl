@@ -87,10 +87,10 @@ class PublisherTests(unittest.TestCase):
         valid_plain = base64.b64decode(payload())
         cases = [
             ("bad-address", valid_plain.replace(b"ru-in.example.com", b"192.0.2.1"), "vless-plain"),
-            ("not-vless", b"https://example.com/\\n", "vless-plain"),
+            ("not-vless", b"https://example.com/\n", "vless-plain"),
             ("base64-as-plain", payload(), "vless-plain"),
             ("plain-as-base64", valid_plain, "vless-base64"),
-            ("missing-newline", valid_plain.rstrip(b"\\n"), "vless-plain"),
+            ("missing-newline", valid_plain.rstrip(b"\n"), "vless-plain"),
             ("unknown-format", valid_plain, "vless-json"),
         ]
         for name, content, format_name in cases:
