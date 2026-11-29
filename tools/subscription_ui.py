@@ -28,30 +28,73 @@ BUNDLE_RE = re.compile(r"ui-[a-f0-9]{24}\Z")
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 MAX_POST = 8192
 CSS = """
-:root{font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;color:#17202e;background:#f4f6fa}
-*{box-sizing:border-box}body{margin:0}main{max-width:1030px;margin:42px auto;padding:0 22px}
-header{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:24px}
-h1{font-size:29px;letter-spacing:-.8px;margin:0 0 6px}h2{font-size:17px;margin:0 0 16px}
-.muted{color:#64748b;font-size:13px}.subtitle{margin:0}
-.pill{background:#e7f7ee;color:#177348;padding:8px 12px;border-radius:99px;font-size:12px}
-.grid{display:grid;grid-template-columns:1.1fr .9fr;gap:18px}
-.card{background:white;border:1px solid #e1e5ec;border-radius:17px;padding:24px;margin-bottom:18px;box-shadow:0 5px 24px #142e5010}
-label{font-size:13px;font-weight:600;display:block;margin:13px 0 5px}
-input,select{width:100%;font:inherit;padding:11px 12px;border:1px solid #cbd5e1;border-radius:10px;background:white}
-button{font:inherit;border:0;border-radius:10px;padding:11px 15px;background:#192c44;color:white;cursor:pointer}
-button.secondary{background:#eef2f8;color:#22334c}button.danger{background:#fff0ef;color:#a42323}
-.actions{display:flex;gap:7px;flex-wrap:wrap;margin:10px 0}
-.user{border-top:1px solid #edf0f4;padding-top:14px;margin-top:14px}
-.userhead{display:flex;justify-content:space-between;align-items:center}
-.chip{font-size:11px;border-radius:50px;padding:5px 9px;background:#e7f7ee;color:#1b6e4c}
-.chip.off{background:#f1f2f4;color:#657080}
-.inline{display:inline}.inline button{font-size:12px;padding:8px 10px}
-.note{background:#f4f7fc;border-radius:10px;padding:12px;font-size:13px;color:#40516b;line-height:1.5}
-.message{padding:14px;border-radius:10px;background:#e8f6ee;color:#16693e;margin-bottom:18px}
-.message.error{background:#fff0ef;color:#a42323}
-.secret{overflow-wrap:anywhere;background:#f8fafc;padding:13px;border:1px dashed #cbd5e1;border-radius:10px;font-size:12px}
-kbd{background:#eceff4;border-radius:4px;padding:2px 5px}
-@media(max-width:760px){.grid{display:block}main{margin:20px auto}.card{padding:18px}}
+:root{font-family:Inter,"Segoe UI",system-ui,-apple-system,sans-serif;color:#16253b;background:#f3f5f9;font-synthesis:none}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;min-height:100vh}
+button,input,select{font:inherit}button{cursor:pointer;transition:background .16s,transform .16s,box-shadow .16s}button:hover{transform:translateY(-1px)}
+button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #98b9ff;outline-offset:2px}
+.shell{display:grid;grid-template-columns:248px minmax(0,1fr);min-height:100vh}
+.sidebar{background:#122139;color:#e5eaf5;display:flex;flex-direction:column;padding:30px 18px 20px;position:sticky;top:0;height:100vh}
+.brand{display:flex;align-items:center;gap:12px;padding:0 10px 32px;border-bottom:1px solid #ffffff19}
+.brand-symbol{width:38px;height:38px;border-radius:12px;background:linear-gradient(145deg,#6287ff,#8e69e9);display:grid;place-items:center;color:white;font-weight:800;font-size:23px;box-shadow:0 8px 24px #657cff40}
+.brand-name{font-weight:800;letter-spacing:-.03em;font-size:21px;color:white}.brand-subtitle{font-size:11px;color:#91a2bd;margin-top:2px}
+.nav-group{font-size:10px;font-weight:700;color:#7e92ad;letter-spacing:.14em;padding:30px 14px 12px;text-transform:uppercase}
+.nav-item{display:flex;align-items:center;gap:12px;padding:13px 14px;margin-bottom:5px;color:#b9c7dd;text-decoration:none;border-radius:11px;font-size:13px;font-weight:600}
+.nav-item:hover{background:#ffffff12;color:#fff}.nav-item.active{background:#566dff26;color:#fff;border:1px solid #7284ff48}
+.nav-symbol{width:20px;text-align:center;font-size:17px;font-weight:400}.nav-count{margin-left:auto;background:#ffffff18;border-radius:7px;padding:3px 8px;font-size:11px}
+.side-bottom{margin-top:auto;border-top:1px solid #ffffff1c;padding:21px 12px 0;display:grid;gap:12px}
+.side-status{display:flex;gap:9px;align-items:center;font-size:12px;color:#c4d0e5}.status-dot{width:8px;height:8px;border-radius:50%;background:#42d8a7;box-shadow:0 0 0 4px #42d8a71c}
+.side-note{font-size:11px;line-height:1.6;color:#788ba7}
+.main-content{padding:38px clamp(24px,4vw,62px) 75px;min-width:0;max-width:1500px;width:100%;margin:auto}
+.topbar{display:flex;justify-content:space-between;align-items:start;gap:16px;margin-bottom:30px}
+.eyebrow{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#7789a4;font-weight:800;margin-bottom:11px}
+h1{font-size:clamp(27px,3vw,36px);font-weight:800;letter-spacing:-.045em;margin:0 0 8px}
+h2{font-size:16px;letter-spacing:-.025em;margin:0}
+h3{font-size:14px;margin:0}
+.muted{color:#72819a;font-size:13px;line-height:1.6}.subtitle{margin:0}
+.top-chip{display:flex;align-items:center;gap:9px;border:1px solid #dfe6ef;background:#fff;color:#445875;padding:11px 14px;border-radius:12px;font-size:12px;font-weight:700;white-space:nowrap;box-shadow:0 4px 16px #12213908}
+.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:28px}
+.kpi{background:white;border:1px solid #e7ebf1;border-radius:17px;padding:20px 22px;box-shadow:0 7px 22px #1a345309}
+.kpi-icon{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;margin-bottom:16px;background:#eef0ff;color:#5869e9;font-size:19px}
+.kpi:nth-child(2) .kpi-icon{background:#e8f9f1;color:#1aa77d}.kpi:nth-child(3) .kpi-icon{background:#fff4e8;color:#e29a39}
+.kpi-num{font-size:31px;font-weight:800;letter-spacing:-.05em;line-height:1.15}.kpi-label{margin-top:7px;font-size:12px;color:#6b7b92;font-weight:600}
+.card{background:#fff;border:1px solid #e7ebf1;border-radius:17px;box-shadow:0 6px 22px #172d4b08;overflow:hidden}
+.card-header{padding:23px 25px 19px;display:flex;justify-content:space-between;align-items:center;gap:10px;border-bottom:1px solid #edf0f5}
+.card-body{padding:23px 25px}.section-sub{color:#8190a4;font-size:12px;margin:6px 0 0}
+.two-col{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(300px,1fr);gap:20px;align-items:start}
+.right-stack{display:grid;gap:20px}
+.table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;text-align:left}
+th{font-size:11px;letter-spacing:.08em;color:#8491a5;text-transform:uppercase;font-weight:700;background:#fafbfe;padding:13px 23px}
+td{padding:18px 23px;border-top:1px solid #f0f2f6;font-size:13px;vertical-align:middle}
+td:last-child{text-align:right}
+.user-name{font-weight:700;color:#23324a}.user-avatar{background:#eaf0ff;border-radius:11px;color:#5677d9;width:35px;height:35px;display:inline-grid;place-items:center;font-weight:800;vertical-align:middle;margin-right:10px}
+.chip{font-size:11px;border-radius:50px;padding:6px 10px;background:#e8f8ef;color:#14895d;font-weight:700;white-space:nowrap}
+.chip.off{background:#f1f3f7;color:#6b788d}
+.actions{display:flex;gap:7px;flex-wrap:wrap;justify-content:flex-end}
+.inline{display:inline-flex;margin:0}
+button{border:1px solid transparent;border-radius:10px;background:#5268eb;color:white;padding:11px 16px;font-size:12px;font-weight:700}
+button:hover{background:#4059dc;box-shadow:0 5px 15px #5268eb35}
+button.secondary{border-color:#e3e9f1;background:#fff;color:#425470}
+button.secondary:hover{background:#f3f6fb;box-shadow:none}
+button.danger{border-color:#ffe3e2;background:#fff6f5;color:#b65057}
+button.danger:hover{background:#ffe7e6;box-shadow:none}
+button:disabled{opacity:.45;cursor:not-allowed;transform:none}
+.table-button{padding:8px 10px;font-size:11px}
+label{font-size:12px;font-weight:700;color:#46566c;display:block;margin:17px 0 7px}
+input,select{width:100%;padding:12px 13px;border:1px solid #dfe5ee;border-radius:10px;background:#fff;color:#1b2b44;min-width:0;font-size:13px}
+input::placeholder{color:#acb7c6}input:focus,select:focus{border-color:#8292f4;outline:none;box-shadow:0 0 0 3px #778bff1c}
+.field-hint{font-size:11px;color:#8391a6;line-height:1.65;margin:10px 0 18px}
+.note{background:#f5f7ff;border:1px solid #e9ecff;border-radius:12px;padding:15px;color:#516281;line-height:1.6;font-size:12px}
+.note strong{color:#2c3e60}.workflow{display:flex;align-items:center;gap:8px;margin-bottom:17px;flex-wrap:wrap}
+.step{padding:7px 10px;border:1px solid #e4eafa;border-radius:8px;color:#60718b;font-size:11px;font-weight:700;background:#f8faff}
+.step-arrow{font-size:12px;color:#a9b4c7}.publish-hint{font-size:12px;color:#7a8ba1;margin-top:12px}
+.section-anchor{scroll-margin-top:25px}.message{padding:15px 18px;border-radius:12px;background:#e7f7ed;border:1px solid #c9ecda;color:#177746;margin-bottom:22px;font-size:13px}
+.message.error{background:#fff0ef;border-color:#ffdbd8;color:#ae4141}
+.secret{overflow-wrap:anywhere;background:#f6f8fc;padding:16px;border:1px dashed #ccd5e5;border-radius:10px;font-size:12px;line-height:1.7}
+.security-footer{margin-top:22px;display:flex;gap:10px;align-items:flex-start;color:#8290a5;font-size:12px;line-height:1.6}
+.empty{text-align:center;padding:46px 20px;color:#8b9ab0;font-size:13px}.empty-icon{font-size:30px;display:block;margin-bottom:12px}
+@media(max-width:1180px){.two-col{grid-template-columns:1fr}.right-stack{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:950px){.shell{grid-template-columns:78px minmax(0,1fr)}.sidebar{padding:25px 11px}.brand{justify-content:center;padding:0 0 27px}.brand-copy,.nav-text,.nav-count,.nav-group,.side-note,.side-status span:not(.status-dot){display:none}.nav-item{justify-content:center;padding:13px}.side-bottom{padding:20px 0 0;justify-items:center}.main-content{padding:34px 24px}}
+@media(max-width:720px){.shell{display:block}.sidebar{height:auto;position:static;padding:12px 18px;display:flex;flex-direction:row;align-items:center;gap:14px}.brand{padding:0;border:0}.sidebar nav{display:flex;gap:3px}.nav-item{margin:0;padding:10px}.side-bottom{display:none}.main-content{padding:25px 14px}.topbar{flex-wrap:wrap}.kpis{gap:8px}.kpi{padding:15px}.kpi-num{font-size:25px}.kpi-icon{margin-bottom:10px}.right-stack{grid-template-columns:1fr}.card-header{padding:18px}.card-body{padding:18px}th,td{padding:13px 12px}.actions{justify-content:flex-start}.top-chip{display:none}}
 """
 
 
@@ -159,71 +202,126 @@ class Dashboard:
 def page(dashboard):
     users = dashboard.users()
     csrf = esc(dashboard.csrf)
+
     def hidden(action, name=""):
         return (f'<input type="hidden" name="csrf" value="{csrf}">'
                 f'<input type="hidden" name="action" value="{esc(action)}">'
                 + (f'<input type="hidden" name="name" value="{esc(name)}">' if name else ""))
-    user_cards = []
+
+    rows = []
     for name, user in sorted(users.items()):
         enabled = user["enabled"]
         op = "disable" if enabled else "enable"
-        user_cards.append(f"""
-        <div class="user"><div class="userhead"><strong>{esc(name)}</strong>
-        <span class="chip {' ' if enabled else 'off'}">{'Активен' if enabled else 'Отключён'}</span></div>
-        <div class="actions">
-          <form method="post" class="inline">{hidden("url", name)}<button class="secondary">Показать ссылку</button></form>
-          <form method="post" class="inline">{hidden(op, name)}<button class="secondary">{'Отключить' if enabled else 'Включить'}</button></form>
-          <form method="post" class="inline">
-            {hidden("rotate", name)}<input type="hidden" name="confirm" value="ROTATE"><button class="danger">Сменить ссылку</button></form>
-        </div></div>""")
+        initial = esc(name[:1].upper())
+        rows.append(f"""
+          <tr><td><span class="user-avatar">{initial}</span><span class="user-name">{esc(name)}</span></td>
+          <td><span class="chip {' ' if enabled else 'off'}">{'Активен' if enabled else 'Отключён'}</span></td>
+          <td><div class="actions">
+             <form method="post" class="inline">{hidden("url", name)}<button class="secondary table-button" title="Показать секретную ссылку">Ссылка</button></form>
+             <form method="post" class="inline">{hidden(op, name)}<button class="secondary table-button">{'Отключить' if enabled else 'Включить'}</button></form>
+             <form method="post" class="inline">{hidden("rotate", name)}<input type="hidden" name="confirm" value="ROTATE"><button class="danger table-button" title="Сменить токен подписки">Сменить</button></form>
+          </div></td></tr>""")
+
     notice = ""
     if dashboard.last_message:
-        msg, is_error = dashboard.last_message
-        notice = f'<div class="message {"error" if is_error else ""}">{esc(msg)}</div>'
+        message, is_error = dashboard.last_message
+        notice = f'<div role="status" class="message {"error" if is_error else ""}">{esc(message)}</div>'
+
     secret = ""
     if dashboard.last_secret:
-        secret = f'<div class="card"><h2>Секретная ссылка</h2><div class="secret" id="secret">{esc(dashboard.last_secret)}</div><p class="muted">Скопируй вручную. Ссылка предоставляет доступ к подписке.</p></div>'
+        secret = f"""<section class="card section-anchor" id="secret-url">
+          <div class="card-header"><div><h2>Ссылка подписки</h2><p class="section-sub">Показывается только по запросу</p></div><span class="chip">Приватно</span></div>
+          <div class="card-body"><div class="secret">{esc(dashboard.last_secret)}</div>
+            <p class="field-hint">Ссылка содержит секретный токен. Не публикуй её и не вставляй в открытые чаты.</p></div>
+          </section>"""
+
     bundles = private_bundles(dashboard.output)
-    options = "".join(f'<option value="{esc(b)}">{esc(b)}</option>' for b in bundles)
-    publish_section = ""
+    options = "".join(f'<option value="{esc(bundle)}">{esc(bundle)}</option>' for bundle in bundles)
     if dashboard.inventory and dashboard.publish_host:
         publish_section = f"""
-        <div class="card"><h2>3. Опубликовать на HTTPS</h2>
-        <div class="note">Сервер: <b>{esc(dashboard.publish_host)}</b>. Публикация заменит текущий набор подписок на сервере. Она не добавляет пользователей в Xray.</div>
-        <form method="post">{hidden("publish")}
-        <label>Проверенный пакет</label><select name="bundle" required>{options}</select>
-        <label>Подтверждение: введи PUBLISH</label><input name="confirm" autocomplete="off" required>
-        <div class="actions"><button {'disabled' if not bundles else ''}>Опубликовать через Ansible</button></div>
-        </form></div>"""
+        <section class="card section-anchor" id="publish">
+          <div class="card-header"><div><h2>Публикация на HTTPS</h2><p class="section-sub">Последний шаг · применяется к серверу</p></div><span class="step">03</span></div>
+          <div class="card-body">
+            <div class="note"><strong>Хост: {esc(dashboard.publish_host)}</strong><div>Публикация заменит текущий набор подписок. Конфигурация Xray не меняется.</div></div>
+            <form method="post">{hidden("publish")}
+              <label for="bundle">Пакет для публикации</label><select id="bundle" name="bundle" required>{options}</select>
+              <label for="confirm">Подтверждение</label><input id="confirm" name="confirm" autocomplete="off" placeholder="Введи PUBLISH" required>
+              <div style="margin-top:18px"><button {'disabled' if not bundles else ''}>Опубликовать через Ansible</button></div>
+            </form>
+            <p class="publish-hint">Сначала создай пакет. Затем подтверди публикацию вручную.</p>
+          </div>
+        </section>"""
     else:
-        publish_section = '<div class="card"><h2>3. Публикация</h2><p class="muted">Запусти панель с --inventory и --publish-host, чтобы разрешить публикацию через Ansible.</p></div>'
+        publish_section = """<section class="card section-anchor" id="publish">
+          <div class="card-header"><h2>Публикация</h2></div>
+          <div class="card-body"><p class="muted">Для публикации запусти панель с параметрами --inventory и --publish-host.</p></div></section>"""
+
+    count = len(users)
+    active = sum(user["enabled"] for user in users.values())
+    table = (f'<div class="table-wrap"><table><thead><tr><th>Пользователь</th><th>Статус</th><th>Действия</th></tr></thead>'
+             f'<tbody>{"".join(rows)}</tbody></table></div>'
+             if rows else '<div class="empty"><span class="empty-icon">◇</span>Пока нет пользователей. Добавь первого справа.</div>')
     return f"""<!doctype html><html lang="ru"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="referrer" content="no-referrer">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-style'; script-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'">
-    <title>vpnctl — Подписки</title><style nonce="nonce-style">{CSS}</style></head>
-    <body><main><header><div><h1>VPN подписки</h1><p class="subtitle muted">vpnctl · локальная панель управления</p></div><span class="pill">Только этот компьютер</span></header>
-    {notice}
-    <div class="grid"><section>
-      <div class="card"><h2>1. Пользователи <span class="muted">({len(users)})</span></h2>
-      <p class="muted">Создание записи не создаёт VPN-доступ в Xray. Для существующего подключения используй его UUID.</p>
-      {''.join(user_cards) or '<p class="muted">Пользователей пока нет.</p>'}
-      <hr style="border:0;border-top:1px solid #edf0f4;margin:20px 0">
-      <form method="post">{hidden("add")}
-      <label>Имя пользователя (латиница)</label><input name="name" maxlength="64" placeholder="alice" required>
-      <label>UUID уже существующего клиента (рекомендуется)</label>
-      <input name="uuid" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
-      <p class="muted">Оставь пустым только если создаёшь нового клиента: его UUID придётся отдельно добавить на входной VPN-сервер.</p>
-      <button>Добавить пользователя</button></form></div>
-      {secret}
-    </section><section>
-      <div class="card"><h2>2. Собрать подписки</h2>
-      <div class="note">Формат: <strong>Plain VLESS</strong> — уже проверен с v2RayTun Windows. Сохраняются UUID и действующие параметры узла из локального файла.</div>
-      <form method="post">{hidden("render")}<div class="actions"><button>Создать и проверить пакет</button></div></form>
-      <p class="muted">После изменения пользователей нужно снова собрать пакет, а затем опубликовать его.</p></div>
-      {publish_section}
-      <div class="card"><h2>О безопасности</h2><p class="muted">Панель слушает только 127.0.0.1 в WSL. Токены хранятся в private/; URL показаны только по запросу. Не открывай этот порт через прокси или наружу.</p></div>
-    </section></div></main></body></html>"""
+    <title>vpnctl — Панель подписок</title><style nonce="nonce-style">{CSS}</style></head>
+    <body><div class="shell">
+      <aside class="sidebar" aria-label="Навигация"><div class="brand">
+        <div class="brand-symbol">↗</div><div class="brand-copy"><div class="brand-name">vpnctl</div><div class="brand-subtitle">Control center</div></div></div>
+        <nav><div class="nav-group">Рабочая область</div>
+          <a class="nav-item active" href="#overview"><span class="nav-symbol">▦</span><span class="nav-text">Обзор</span></a>
+          <a class="nav-item" href="#users"><span class="nav-symbol">♙</span><span class="nav-text">Пользователи</span><span class="nav-count">{count}</span></a>
+          <a class="nav-item" href="#subscriptions"><span class="nav-symbol">◇</span><span class="nav-text">Подписки</span></a>
+          <a class="nav-item" href="#publish"><span class="nav-symbol">⇧</span><span class="nav-text">Публикация</span></a>
+        </nav><div class="side-bottom"><div class="side-status"><span class="status-dot"></span><span>Панель работает локально</span></div>
+          <div class="side-note">Доступна только на этом компьютере. Без публичного порта и внешнего аккаунта.</div></div>
+      </aside>
+      <main class="main-content" id="overview">
+        <div class="topbar"><div><div class="eyebrow">Управление инфраструктурой / Подписки</div>
+          <h1>VPN подписки</h1><p class="subtitle muted">Пользователи, ссылки и публикация — в одном месте.</p></div>
+          <div class="top-chip"><span class="status-dot"></span>Локальная панель</div></div>
+        {notice}
+        <div class="kpis">
+          <div class="kpi"><div class="kpi-icon">♙</div><div class="kpi-num">{count}</div><div class="kpi-label">Всего пользователей</div></div>
+          <div class="kpi"><div class="kpi-icon">✓</div><div class="kpi-num">{active}</div><div class="kpi-label">Активные подписки</div></div>
+          <div class="kpi"><div class="kpi-icon">◇</div><div class="kpi-num">{len(bundles)}</div><div class="kpi-label">Локальные пакеты</div></div>
+        </div>
+        <div class="two-col">
+          <div>
+            <section class="card section-anchor" id="users">
+              <div class="card-header"><div><h2>Пользователи</h2><p class="section-sub">Управление доступом к подпискам</p></div><span class="step">01</span></div>
+              {table}
+            </section>
+            {secret}
+            <section class="card section-anchor" id="subscriptions" style="margin-top:20px">
+              <div class="card-header"><div><h2>Сборка подписок</h2><p class="section-sub">Подготовка проверенного комплекта</p></div><span class="step">02</span></div>
+              <div class="card-body">
+                <div class="workflow"><span class="step">Plain VLESS</span><span class="step-arrow">→</span><span class="step">v2RayTun</span><span class="step-arrow">→</span><span class="step">HTTPS</span></div>
+                <div class="note">Используются текущие параметры узлов и UUID из локального реестра. Пакет сохраняется приватно и проверяется перед публикацией.</div>
+                <form method="post">{hidden("render")}<div style="margin-top:18px"><button>Создать и проверить пакет</button></div></form>
+                <p class="field-hint">После изменения пользователей собери новый пакет.</p>
+              </div>
+            </section>
+          </div>
+          <div class="right-stack">
+            <section class="card section-anchor" id="new-user">
+              <div class="card-header"><div><h2>Новый пользователь</h2><p class="section-sub">Добавление в локальный реестр</p></div><span class="step">+</span></div>
+              <div class="card-body">
+                <form method="post">{hidden("add")}
+                  <label for="name">Имя пользователя</label><input id="name" name="name" maxlength="64" placeholder="например, alice" required>
+                  <label for="uuid">UUID клиента</label><input id="uuid" name="uuid" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" autocomplete="off">
+                  <p class="field-hint">Для действующего подключения укажи его UUID. Новый UUID нужно отдельно добавить в Xray — эта панель не создаёт серверную учётную запись.</p>
+                  <button>+ Добавить пользователя</button>
+                </form>
+              </div>
+            </section>
+            {publish_section}
+          </div>
+        </div>
+        <div class="security-footer"><span>◈</span><span>Подписки и токены хранятся локально в private/. Ссылки появляются только после нажатия «Ссылка». Не открывай панель в интернет.</span></div>
+      </main>
+    </div></body></html>"""
 
 
 def make_handler(dashboard):
