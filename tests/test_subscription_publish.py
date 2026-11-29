@@ -71,7 +71,7 @@ class PublisherTests(unittest.TestCase):
         self.assertTrue(publish(src, self.dest, self.group)["changed"])
 
     def test_rejects_extended_field_mismatch_and_unknown_params(self):
-        from urllib.parse import quote, urlencode
+        from urllib.parse import urlencode
         base = {
             "encryption": "none", "security": "reality", "type": "xhttp",
             "sni": "api.github.com", "fp": "firefox", "pbk": "C" * 43,
@@ -92,8 +92,8 @@ class PublisherTests(unittest.TestCase):
             with self.subTest(i=i):
                 params = dict(base)
                 params.update(mutation)
-                line = f"vless://{UID}@ru-in.example.com:443?" + urlencode(params) + "#RU-Primary\\n"
-                src = bundle(self.root / f"invalid-{i}", {TOKEN_A: base64.b64encode(line.encode()) + b"\\n"})
+                line = f"vless://{UID}@ru-in.example.com:443?" + urlencode(params) + "#RU-Primary\n"
+                src = bundle(self.root / f"invalid-{i}", {TOKEN_A: base64.b64encode(line.encode()) + b"\n"})
                 with self.assertRaises(PublishError):
                     read_bundle(src)
 
