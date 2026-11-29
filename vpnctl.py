@@ -64,7 +64,8 @@ def main():
   for idx, arg in enumerate(args):
    if arg=='--lang' and idx+1<len(args): lang=args[idx+1]
   commands={'doctor': ('tools.doctor','main'), 'keys':('tools.keygen','main'),
-            'validate':('tools.verify','main'), 'plan':('tools.plan','main')}
+            'validate':('tools.verify','main'), 'plan':('tools.plan','main'),
+            'subscriptions':('tools.subscriptions','main')}
   for index, arg in enumerate(args):
    if arg in commands:
     from importlib import import_module
