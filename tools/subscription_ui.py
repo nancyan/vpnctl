@@ -109,6 +109,8 @@ class Dashboard:
     def mutate(self, action, data):
         name = data.get("name", [""])[0]
         if action in ("add", "disable", "enable", "rotate"):
+            if action == "rotate" and data.get("confirm") != ["ROTATE"]:
+                raise ValueError("Rotation requires confirmation")
             if not NAME_RE.fullmatch(name):
                 raise ValueError("Invalid user name")
             with registry_transaction(self.store) as store:
@@ -160,7 +162,7 @@ def page(dashboard):
     def hidden(action, name=""):
         return (f'<input type="hidden" name="csrf" value="{csrf}">'
                 f'<input type="hidden" name="action" value="{esc(action)}">'
-                f'<input type="hidden" name="name" value="{esc(name)}">')
+                (f'<input type="hidden" name="name" value="{esc(name)}">' if name else ""))
     user_cards = []
     for name, user in sorted(users.items()):
         enabled = user["enabled"]
@@ -171,8 +173,8 @@ def page(dashboard):
         <div class="actions">
           <form method="post" class="inline">{hidden("url", name)}<button class="secondary">Показать ссылку</button></form>
           <form method="post" class="inline">{hidden(op, name)}<button class="secondary">{'Отключить' if enabled else 'Включить'}</button></form>
-          <form method="post" class="inline" onsubmit="return confirm('Старая ссылка перестанет работать после публикации. Сменить токен?')">
-            {hidden("rotate", name)}<button class="danger">Сменить ссылку</button></form>
+          <form method="post" class="inline">
+            {hidden("rotate", name)}<input type="hidden" name="confirm" value="ROTATE"><button class="danger">Сменить ссылку</button></form>
         </div></div>""")
     notice = ""
     if dashboard.last_message:
