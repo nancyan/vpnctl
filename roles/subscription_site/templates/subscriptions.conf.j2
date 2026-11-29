@@ -1,0 +1,46 @@
+# Managed by vpnctl: subscription-site v1
+# Only this dedicated vhost is managed; existing VPN stream routes are separate.
+server {
+    listen {{ vpnctl_subscription_listen }} ssl;
+    server_name {{ vpnctl_subscription_domain }};
+
+    ssl_certificate {{ vpnctl_subscription_certificate }};
+    ssl_certificate_key {{ vpnctl_subscription_certificate_key }};
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    # A subscription URL is a bearer credential. Never log its path.
+    access_log off;
+    error_log /dev/null crit;
+    log_not_found off;
+    server_tokens off;
+
+    add_header Cache-Control "no-store" always;
+    add_header X-Content-Type-Options nosniff always;
+
+    location = /healthz {
+        return 204;
+    }
+
+    location ~ "^/s/(?<vpnctl_subscription_token>[A-Za-z0-9_-]{43})$" {
+        if ($request_method !~ ^(GET|HEAD)$) { return 405; }
+        alias /var/lib/vpnctl/subscriptions/current/$vpnctl_subscription_token;
+        types { }
+        default_type text/plain;
+        charset off;
+        autoindex off;
+        # Resolve 'current' on each request so rotation/disable takes effect
+        # after the atomic switch, without an NGINX restart or cached file FD.
+        open_file_cache off;
+        etag off;
+        if_modified_since off;
+        add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header profile-title "base64:{{ vpnctl_subscription_title | b64encode }}";
+        add_header profile-update-interval "{{ vpnctl_subscription_update_hours }}";
+    }
+
+    # No directory listing, manifest, release tree, or other local files.
+    location / {
+        return 404;
+    }
+}

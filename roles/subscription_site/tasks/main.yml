@@ -1,0 +1,331 @@
+---
+- name: Require an explicitly selected subscription host and supported OS
+  ansible.builtin.assert:
+    that:
+      - vpnctl_subscription_host is boolean
+      - vpnctl_subscription_host
+      - ansible_facts['distribution'] in ['Debian', 'Ubuntu']
+      - not ansible_check_mode
+      - ansible_play_hosts_all | length == 1
+    fail_msg: >-
+      Set vpnctl_subscription_host: true on the selected Debian/Ubuntu host.
+      Select exactly one host. Subscription publication does not support check mode.
+
+- name: Validate the HTTPS subscription settings
+  ansible.builtin.assert:
+    that:
+      - vpnctl_subscription_domain is defined
+      - vpnctl_subscription_domain is string
+      - vpnctl_subscription_domain | length <= 253
+      - vpnctl_subscription_domain is match('^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$')
+      - not vpnctl_subscription_domain is match('^[0-9.]+$')
+      - vpnctl_subscription_listen in ['127.0.0.1:9443', '443']
+      - vpnctl_subscription_certificate is defined
+      - vpnctl_subscription_certificate_key is defined
+      - vpnctl_subscription_certificate is string
+      - vpnctl_subscription_certificate_key is string
+      - vpnctl_subscription_certificate is match('^/[A-Za-z0-9_./@-]+$')
+      - vpnctl_subscription_certificate_key is match('^/[A-Za-z0-9_./@-]+$')
+      - "'/../' not in vpnctl_subscription_certificate"
+      - "'/../' not in vpnctl_subscription_certificate_key"
+      - vpnctl_subscription_title is string
+      - 1 <= vpnctl_subscription_title | length <= 120
+      - vpnctl_subscription_title is not search('[\x00-\x1f\x7f]')
+      - vpnctl_subscription_update_hours | type_debug == 'int'
+      - 1 <= vpnctl_subscription_update_hours <= 168
+      - vpnctl_bundle is defined
+      - vpnctl_bundle is string
+      - vpnctl_bundle is match('^/')
+    fail_msg: >-
+      Supply a DNS domain, existing absolute certificate/key paths, an allowed
+      listen address, a title, and a refresh interval of 1-168 hours.
+
+- name: Validate the complete private bundle on the controller
+  ansible.builtin.command:
+    argv:
+      - '{{ ansible_playbook_python }}'
+      - '{{ playbook_dir }}/../tools/subscription_publish.py'
+      - --validate-only
+      - --source
+      - '{{ vpnctl_bundle }}'
+  delegate_to: localhost
+  become: false
+  vars:
+    # Inventory connection variables outrank a task's become keyword.
+    # Read the local private bundle as the controller user, never via sudo.
+    ansible_become: false
+  changed_when: false
+  no_log: true
+
+- name: Require an already running NGINX service
+  ansible.builtin.command:
+    argv: [systemctl, is-active, nginx]
+  changed_when: false
+
+- name: Require the NGINX worker group
+  ansible.builtin.getent:
+    database: group
+    key: www-data
+
+- name: Inspect the dedicated configuration without following symlinks
+  ansible.builtin.stat:
+    path: /etc/nginx/sites-enabled/zz-vpnctl-subscriptions.conf
+    follow: false
+  register: subscription_previous_file
+
+- name: Refuse an unsafe existing configuration file
+  ansible.builtin.assert:
+    that:
+      - >-
+        not subscription_previous_file.stat.exists or
+        (subscription_previous_file.stat.isreg | default(false) and
+         not subscription_previous_file.stat.islnk | default(false) and
+         subscription_previous_file.stat.uid == 0 and
+         subscription_previous_file.stat.mode[-2:] is match('^[0145][0145]$'))
+    fail_msg: The subscription vhost must be absent or a regular root-owned file.
+
+- name: Preserve the exact previous subscription vhost for rollback
+  ansible.builtin.slurp:
+    src: /etc/nginx/sites-enabled/zz-vpnctl-subscriptions.conf
+  when: subscription_previous_file.stat.exists
+  register: subscription_previous_content
+  no_log: true
+
+- name: Refuse to overwrite a vhost owned by another application
+  ansible.builtin.assert:
+    that:
+      - >-
+        (subscription_previous_content.content | b64decode).startswith(
+          '# Managed by vpnctl: subscription-site v1\n')
+    fail_msg: The dedicated subscription vhost already exists without the vpnctl ownership marker.
+  when: subscription_previous_file.stat.exists
+
+- name: Read and validate the currently effective NGINX configuration
+  ansible.builtin.command:
+    argv: [nginx, -T]
+  register: subscription_nginx_dump
+  changed_when: false
+  no_log: true
+
+- name: Check vhost, NGINX worker and listen conflicts before any changes
+  ansible.builtin.script:
+    cmd: >-
+      "{{ role_path }}/files/check_nginx_layout.py"
+      {{ vpnctl_subscription_domain }} {{ vpnctl_subscription_listen }}
+    executable: /usr/bin/python3
+  changed_when: false
+
+- name: Verify certificate identity and validity
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - x509
+      - -in
+      - '{{ vpnctl_subscription_certificate }}'
+      - -noout
+      - -checkhost
+      - '{{ vpnctl_subscription_domain }}'
+      - -checkend
+      - '0'
+  changed_when: false
+
+- name: Inspect the private-key path (ACME symlinks are supported)
+  ansible.builtin.stat:
+    path: '{{ vpnctl_subscription_certificate_key }}'
+    follow: true
+  register: subscription_certificate_key_stat
+  no_log: true
+
+- name: Require an existing private key
+  ansible.builtin.assert:
+    that:
+      - subscription_certificate_key_stat.stat.exists
+      - subscription_certificate_key_stat.stat.isreg
+    fail_msg: The configured TLS private key is absent or not a regular file.
+  no_log: true
+
+- name: Create the helper directory
+  ansible.builtin.file:
+    path: /usr/local/libexec
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Inspect an existing publisher helper without following symlinks
+  ansible.builtin.stat:
+    path: /usr/local/libexec/vpnctl-subscription-publish.py
+    follow: false
+  register: subscription_helper_file
+
+- name: Refuse an unsafe existing publisher helper
+  ansible.builtin.assert:
+    that:
+      - >-
+        not subscription_helper_file.stat.exists or
+        (subscription_helper_file.stat.isreg | default(false) and
+         not subscription_helper_file.stat.islnk | default(false) and
+         subscription_helper_file.stat.uid == 0)
+    fail_msg: The publisher helper must be absent or a regular root-owned file.
+
+- name: Install the standalone subscription publisher
+  ansible.builtin.copy:
+    src: '{{ playbook_dir }}/../tools/subscription_publish.py'
+    dest: /usr/local/libexec/vpnctl-subscription-publish.py
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Create a private temporary bundle directory
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: vpnctl-subscription-
+  register: subscription_stage
+  no_log: true
+
+- name: Stage, configure and atomically publish subscriptions
+  block:
+    - name: Copy the private bundle to the selected host
+      ansible.builtin.copy:
+        src: '{{ vpnctl_bundle }}/'
+        dest: '{{ subscription_stage.path }}/bundle/'
+        owner: root
+        group: root
+        mode: '0600'
+        directory_mode: '0700'
+      no_log: true
+      diff: false
+
+    - name: Validate the transferred bundle before configuring HTTPS
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - /usr/local/libexec/vpnctl-subscription-publish.py
+          - --validate-only
+          - --source
+          - '{{ subscription_stage.path }}/bundle'
+      changed_when: false
+      no_log: true
+
+    - name: Apply the dedicated subscription vhost and bundle as one operation
+      block:
+        - name: Write only the dedicated HTTPS subscription vhost
+          ansible.builtin.template:
+            src: subscriptions.conf.j2
+            dest: /etc/nginx/sites-enabled/zz-vpnctl-subscriptions.conf
+            owner: root
+            group: root
+            mode: '0644'
+          register: subscription_site_config
+          diff: false
+
+        - name: Test all NGINX configuration before reloading
+          ansible.builtin.command:
+            argv: [nginx, -t]
+          changed_when: false
+          no_log: true
+
+        - name: Verify load order preserves the existing default HTTPS website
+          ansible.builtin.script:
+            cmd: >-
+              "{{ role_path }}/files/check_nginx_layout.py"
+              {{ vpnctl_subscription_domain }} {{ vpnctl_subscription_listen }}
+            executable: /usr/bin/python3
+          changed_when: false
+
+        - name: Reload NGINX to apply the dedicated vhost
+          ansible.builtin.systemd_service:
+            name: nginx
+            state: reloaded
+          when: subscription_site_config.changed
+
+        - name: Check the local HTTPS vhost with certificate verification
+          ansible.builtin.script:
+            cmd: >-
+              "{{ role_path }}/files/check_https.py"
+              {{ vpnctl_subscription_domain }}
+              {{ '443' if vpnctl_subscription_listen == '443' else '9443' }}
+            executable: /usr/bin/python3
+          changed_when: false
+          register: subscription_https_health
+          until: subscription_https_health.rc == 0
+          retries: 3
+          delay: 1
+
+        - name: Atomically replace the published bundle and remove revoked URLs
+          ansible.builtin.command:
+            argv:
+              - /usr/bin/python3
+              - /usr/local/libexec/vpnctl-subscription-publish.py
+              - --source
+              - '{{ subscription_stage.path }}/bundle'
+              - --destination
+              - /var/lib/vpnctl/subscriptions
+              - --group
+              - www-data
+          register: subscription_publish_result
+          changed_when: >-
+            subscription_publish_result.rc == 0 and
+            (subscription_publish_result.stdout | from_json).changed
+          no_log: true
+      rescue:
+        - name: Restore the previous subscription vhost
+          ansible.builtin.copy:
+            content: '{{ subscription_previous_content.content | b64decode }}'
+            dest: /etc/nginx/sites-enabled/zz-vpnctl-subscriptions.conf
+            owner: root
+            group: root
+            mode: '{{ subscription_previous_file.stat.mode }}'
+          when: subscription_previous_file.stat.exists
+          no_log: true
+          diff: false
+
+        - name: Remove the newly created vhost when there was no previous one
+          ansible.builtin.file:
+            path: /etc/nginx/sites-enabled/zz-vpnctl-subscriptions.conf
+            state: absent
+          when: not subscription_previous_file.stat.exists
+
+        - name: Check the restored configuration
+          ansible.builtin.command:
+            argv: [nginx, -t]
+          changed_when: false
+          no_log: true
+
+        - name: Reload the restored configuration
+          ansible.builtin.systemd_service:
+            name: nginx
+            state: reloaded
+
+        - name: Report failed publication after restoring the prior vhost
+          ansible.builtin.fail:
+            msg: >-
+              Subscription publication failed. The previous NGINX vhost was
+              restored. No Xray or 3x-ui configuration was changed.
+  always:
+    - name: Remove the temporary private bundle
+      ansible.builtin.file:
+        path: '{{ subscription_stage.path }}'
+        state: absent
+      no_log: true
+
+- name: Report successful publication without subscription credentials
+  ansible.builtin.debug:
+    msg: >-
+      Subscriptions published for {{ vpnctl_subscription_domain }}.
+      The local HTTPS vhost was checked. Check the public domain from a client
+      network separately; subscription refresh does not itself switch VPN nodes.
+
+- name: Report deferred cleanup without private filenames
+  ansible.builtin.debug:
+    msg: >-
+      The current bundle is active, but cleanup of a previous private release
+      needs another publication attempt. Older URLs are not served by the vhost.
+  when: (subscription_publish_result.stdout | from_json).cleanup_pending
+
+- name: Report a storage durability issue without rolling back active subscriptions
+  ansible.builtin.debug:
+    msg: >-
+      The new subscriptions are active, but the filesystem did not confirm
+      durable storage. Check the host's disk/storage status before a reboot.
+  when: not (subscription_publish_result.stdout | from_json).durability_confirmed | default(true)

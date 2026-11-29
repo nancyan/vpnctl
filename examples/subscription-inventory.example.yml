@@ -1,0 +1,22 @@
+# Example only: TEST-NET address and example.com names cannot deploy your service.
+# RU: Пример. Замените адрес, SSH-пользователя, домен и пути сертификата.
+# Copy to private/subscription-inventory.yml; do not overwrite a working inventory.
+all:
+  hosts:
+    ru_primary:
+      ansible_host: 192.0.2.10
+      ansible_user: ubuntu
+      ansible_become: true
+      ansible_ssh_common_args: '-o StrictHostKeyChecking=yes'
+      # ansible_ssh_private_key_file: /home/you/.ssh/id_ed25519
+      vpnctl_subscription_host: true
+      vpnctl_subscription_domain: sub.example.com
+      vpnctl_subscription_certificate: /etc/letsencrypt/live/sub.example.com/fullchain.pem
+      vpnctl_subscription_certificate_key: /etc/letsencrypt/live/sub.example.com/privkey.pem
+      # Existing public NGINX Stream must send this domain to loopback HTTPS.
+      # RU: Публичный NGINX Stream должен направлять этот домен на локальный HTTPS.
+      # Standard Debian/Ubuntu include order is required; see the guide.
+      vpnctl_subscription_listen: '127.0.0.1:9443'
+      # Use '443' only on a separate HTTPS host without another 443 listener.
+      vpnctl_subscription_title: 'My VPN'
+      vpnctl_subscription_update_hours: 1

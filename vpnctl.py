@@ -3,6 +3,7 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -32,15 +33,18 @@ MESSAGES = {
   'noop':'Для изменения требуется --apply. Изменений нет.',
  }
 }
-PLAYBOOKS = {'ping':'ping.yml', 'status':'status.yml', 'backup':'backup.yml', 'clock':'clock.yml', 'discover':'discover.yml', 'bootstrap':'bootstrap.yml', 'stage':'stage.yml', 'activate':'activate.yml'}
+PLAYBOOKS = {'ping':'ping.yml', 'status':'status.yml', 'backup':'backup.yml', 'clock':'clock.yml', 'discover':'discover.yml', 'bootstrap':'bootstrap.yml', 'stage':'stage.yml', 'activate':'activate.yml', 'publish-subscriptions':'publish-subscriptions.yml'}
+OFFLINE_COMMANDS = {'doctor': ('tools.doctor', 'main'), 'keys': ('tools.keygen', 'main'),
+                    'validate': ('tools.verify', 'main'), 'plan': ('tools.plan', 'main'),
+                    'subscriptions': ('tools.subscriptions', 'main')}
 
 def parse():
- p=argparse.ArgumentParser(description='vpnctl / Console for Ansible infrastructure')
+ p=argparse.ArgumentParser(description='vpnctl / Console for Ansible infrastructure', allow_abbrev=False)
  p.add_argument('--lang', choices=['ru','en'], default=os.environ.get('VPNCTL_LANG','ru'))
  p.add_argument('--inventory', default='inventory/hosts.yml')
  sub=p.add_subparsers(dest='command',required=True)
  sub.add_parser('hosts',help='Show inventory file (no connections)')
- for command, helptext in [('doctor','Inspect this computer (offline)'), ('keys','Create local UUID/short ID and optional Reality keys'), ('validate','Validate topology offline'), ('plan','Print offline deployment plan')]:
+ for command, helptext in [('doctor','Inspect this computer (offline)'), ('keys','Create local UUID/short ID and optional Reality keys'), ('validate','Validate topology offline'), ('plan','Print offline deployment plan'), ('subscriptions','Private subscription registry, URLs and bundles / Подписки')]:
   sub.add_parser(command, help=helptext)
  renderer=sub.add_parser('render',help='Generate Xray/NGINX configs OFFLINE from private topology')
  renderer.add_argument('--topology',required=True)
@@ -53,25 +57,25 @@ def parse():
   s.add_argument('--check',action='store_true',help='Ansible check mode')
   s.add_argument('--yes',action='store_true',help='Skip interactive confirmation for apply')
   s.add_argument('--confirm-fresh-vps',action='store_true',help='Explicit confirmation for fresh VPS bootstrap/stage')
-  s.add_argument('--bundle',help='Local rendered bundle path (stage only)')
+  s.add_argument('--bundle',help='Local bundle path (stage or publish-subscriptions)')
  return p.parse_args()
 
 def main():
- # Dispatch offline commands before requiring an inventory.
- if len(sys.argv) > 1:
-  args=sys.argv[1:]
-  lang='ru'
-  for idx, arg in enumerate(args):
-   if arg=='--lang' and idx+1<len(args): lang=args[idx+1]
-  commands={'doctor': ('tools.doctor','main'), 'keys':('tools.keygen','main'),
-            'validate':('tools.verify','main'), 'plan':('tools.plan','main')}
-  for index, arg in enumerate(args):
-   if arg in commands:
-    from importlib import import_module
-    module, func=commands[arg]
-    params=args[index+1:]
-    if arg=='doctor' and '--lang' not in params: params+=['--lang',lang]
-    return getattr(import_module(module),func)(params)
+ # Parse the actual subcommand after global options. An inventory filename or
+ # host alias named "keys" must never trigger credential generation.
+ prefix=argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+ prefix.add_argument('--lang', choices=['ru','en'], default=os.environ.get('VPNCTL_LANG','ru'))
+ prefix.add_argument('--inventory', default='inventory/hosts.yml')
+ prefix.add_argument('command', nargs='?')
+ prefix.add_argument('parameters', nargs=argparse.REMAINDER)
+ selected, unknown=prefix.parse_known_args(sys.argv[1:])
+ if not unknown and selected.command in OFFLINE_COMMANDS:
+  from importlib import import_module
+  module, func=OFFLINE_COMMANDS[selected.command]
+  params=selected.parameters
+  if selected.command in ('doctor','subscriptions') and not any(p == '--lang' or p.startswith('--lang=') for p in params):
+   params=['--lang',selected.lang]+params
+  return getattr(import_module(module),func)(params)
  a=parse(); t=MESSAGES[a.lang]
  if a.command=='render':
   from tools.render_topology import main as render_main
@@ -85,7 +89,7 @@ def main():
   print(t['host'],file=sys.stderr);return 2
  if a.host and a.all:
   print('--host and --all are mutually exclusive',file=sys.stderr);return 2
- modifying = a.command in ('backup','clock','bootstrap','stage','activate')
+ modifying = a.command in ('backup','clock','bootstrap','stage','activate','publish-subscriptions')
  if modifying and not a.apply and not a.check:
   print(t['noop']);return 2
  if a.command in ('bootstrap','stage','activate'):
@@ -94,8 +98,27 @@ def main():
    return 2
  if a.command == 'stage' and (not a.bundle or not (Path(a.bundle).resolve() / a.host / 'xray.json').is_file()):
   print('Stage requires --bundle with xray.json matching --host',file=sys.stderr);return 2
- if a.command != 'stage' and a.bundle:
-  print('--bundle is only valid for stage',file=sys.stderr);return 2
+ if a.command == 'publish-subscriptions':
+  if (not a.host or a.host == 'all' or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}',a.host)
+      or a.all or a.check or not a.apply):
+   print('publish-subscriptions requires one exact --host and --apply; no --all or --check. / Нужны один --host и --apply.',file=sys.stderr);return 2
+  try:
+   if not a.bundle:
+    raise ValueError
+   raw_bundle=Path(a.bundle).expanduser()
+   if '..' in raw_bundle.parts:
+    raise ValueError
+   # Keep path components intact so symlink checks cannot be bypassed by
+   # resolve(). The standalone helper rechecks this path before publication.
+   publication_bundle=Path(os.path.abspath(raw_bundle))
+   if (any(part.is_symlink() for part in (*publication_bundle.parents,publication_bundle))
+       or (publication_bundle/'manifest.json').is_symlink()
+       or not (publication_bundle/'manifest.json').is_file()):
+    raise ValueError
+  except (OSError,ValueError):
+   print('publish-subscriptions requires --bundle with manifest.json. / Нужен --bundle с manifest.json.',file=sys.stderr);return 2
+ if a.command not in ('stage','publish-subscriptions') and a.bundle:
+  print('--bundle is only valid for stage or publish-subscriptions',file=sys.stderr);return 2
  if a.command == 'backup' and a.check:
   print('Backup is not meaningful in --check mode / Резервная копия не создаётся в --check',file=sys.stderr);return 2
  if a.command in ('ping','status','discover') and a.apply:
@@ -109,9 +132,10 @@ def main():
    print(t['cancel']);return 1
  cmd=['ansible-playbook','-i',str(inventory),str(BASE/'playbooks'/PLAYBOOKS[a.command])]
  if a.host:cmd+=['--limit',a.host]
- if a.command=='stage':
+ if a.command in ('stage','publish-subscriptions'):
   import json
-  cmd+=['--extra-vars',json.dumps({'vpnctl_bundle':str(Path(a.bundle).resolve())})]
+  bundle=publication_bundle if a.command=='publish-subscriptions' else Path(a.bundle).resolve()
+  cmd+=['--extra-vars',json.dumps({'vpnctl_bundle':str(bundle)})]
  if a.check:cmd+=['--check','--diff']
  print('Executing:', ' '.join(cmd),flush=True)
  return subprocess.run(cmd,cwd=BASE,check=False).returncode
