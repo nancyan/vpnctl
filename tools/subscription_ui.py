@@ -162,7 +162,7 @@ def page(dashboard):
     def hidden(action, name=""):
         return (f'<input type="hidden" name="csrf" value="{csrf}">'
                 f'<input type="hidden" name="action" value="{esc(action)}">'
-                (f'<input type="hidden" name="name" value="{esc(name)}">' if name else ""))
+                + (f'<input type="hidden" name="name" value="{esc(name)}">' if name else ""))
     user_cards = []
     for name, user in sorted(users.items()):
         enabled = user["enabled"]
