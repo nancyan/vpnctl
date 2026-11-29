@@ -57,6 +57,10 @@ Edit the copy with the **RU entry's** actual inbound parameters. The example del
 | `port` | External entry port, not the loopback Xray port behind NGINX |
 | `public_key`, `short_id`, `sni` | REALITY settings for that inbound |
 | `path`, `mode` | XHTTP path and mode matching the server |
+| `spx` | Optional public Reality spiderX path (`spx`), such as `/spider-path` |
+| `host` | Optional XHTTP host; an empty string preserves `host=` |
+| `x_padding_bytes` | Optional XHTTP padding range, e.g. `100-1000` |
+| `extra` | Optional XHTTP object with string `mode`, `scMaxEachPostBytes`, `xPaddingBytes` |
 | `fingerprint` | Defaults to `firefox`; `chrome` can be selected explicitly |
 
 Only explicitly published RU entry nodes with DNS addresses are accepted. Do not include FI-IN or NO-OUT in this file. `country: RU` is operator-supplied metadata, not a geolocation check; verify that each endpoint is an approved Russian entry.
