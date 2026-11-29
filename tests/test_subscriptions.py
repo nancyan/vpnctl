@@ -145,7 +145,7 @@ class SubscriptionsTests(unittest.TestCase):
             token = store["users"]["alice"]["token"]
             content = (output / token).read_bytes()
             self.assertTrue(content.startswith(b"vless://"))
-            self.assertTrue(content.endswith(b"\\n"))
+            self.assertTrue(content.endswith(b"\n"))
             self.assertEqual(content.count(b"vless://"), 1)
             self.assertEqual((output / token).stat().st_mode & 0o777, 0o600)
             manifest = json.loads((output / "manifest.json").read_text())
