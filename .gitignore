@@ -18,3 +18,7 @@ topology.local.json
 *.secret.yml
 local-secrets/
 staging/
+
+# Subscription credentials and generated private payloads
+private/
+subscriptions-out/
