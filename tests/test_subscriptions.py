@@ -59,6 +59,39 @@ class SubscriptionsTests(unittest.TestCase):
         with self.assertRaises(SubscriptionError):
             validate_endpoints({"nodes": [{**NODE, "country": "NO"}]})
 
+    def test_foreign_backup_requires_explicit_opt_in(self):
+        backup = {**NODE, "id": "DE-Backup", "country": "DE",
+                  "address": "de-backup.example.com", "backup": True}
+        self.assertEqual(len(validate_endpoints({"nodes": [NODE, backup]})), 2)
+        for bad in (
+            {**backup, "backup": False},
+            {key: value for key, value in backup.items() if key != "backup"},
+            {**backup, "backup": "true"},
+            {**backup, "role": "exit"},
+            {**backup, "publish": False},
+            {**backup, "country": "invalid"},
+        ):
+            with self.subTest(bad=bad.get("country")), self.assertRaises(SubscriptionError):
+                validate_endpoints({"nodes": [NODE, bad]})
+
+    def test_two_routes_keep_same_subscription_url_and_original_primary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = add_user({"version": 1, "users": {}}, "alice")
+            backup = {**NODE, "id": "DE-Backup", "country": "DE", "backup": True,
+                      "address": "de-backup.example.com"}
+            output = Path(tmp) / "two-nodes"
+            self.assertEqual(render_subscriptions(
+                store, {"nodes": [NODE, backup]}, output, "vless-plain"), 1)
+            token = store["users"]["alice"]["token"]
+            lines = (output / token).read_text().splitlines()
+            self.assertEqual(len(lines), 2)
+            self.assertIn("@ru-in.example.com:443?", lines[0])
+            self.assertIn("#RU-Primary", lines[0])
+            self.assertIn("@de-backup.example.com:443?", lines[1])
+            self.assertIn("#DE-Backup", lines[1])
+            self.assertEqual(subscription_url(store, "alice", "https://sub.example.com"),
+                             "https://sub.example.com/s/" + token)
+
     def test_disallows_ip_endpoint(self):
         with self.assertRaises(SubscriptionError):
             validate_endpoints({"nodes": [{**NODE, "address": "192.0.2.1"}]})
