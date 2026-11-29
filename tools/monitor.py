@@ -15,7 +15,7 @@ import sys
 import time
 
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,63}\Z")
-HOST = re.compile(r"(?=.{1,253}\Z)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\\Z")
+HOST = re.compile(r"(?=.{1,253}\Z)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\Z")
 KINDS = ("tcp", "tls", "https")
 MAX_TARGETS = 50
 
