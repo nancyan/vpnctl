@@ -5,6 +5,7 @@ No network access. No modification of 3x-ui or production hosts.
 import argparse
 import base64
 import json
+import ipaddress
 import os
 from pathlib import Path
 import re
@@ -106,6 +107,12 @@ def validate_endpoints(data):
         host = node.get("address", "")
         if not isinstance(host, str) or not HOST_RE.fullmatch(host):
             raise SubscriptionError("Client endpoint address must be a DNS hostname")
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            pass
+        else:
+            raise SubscriptionError("Raw IP addresses are forbidden in subscription endpoints")
         if type(node.get("port")) is not int or not 1 <= node["port"] <= 65535:
             raise SubscriptionError("Invalid endpoint port")
         if not KEY_RE.fullmatch(str(node.get("public_key", ""))):
