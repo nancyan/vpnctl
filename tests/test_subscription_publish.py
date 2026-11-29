@@ -49,6 +49,54 @@ class PublisherTests(unittest.TestCase):
         self.group = grp.getgrgid(os.getgid()).gr_name
         self.dest = self.root / "published"
 
+    def test_generated_extended_reality_xhttp_bundle_is_accepted(self):
+        from tools.subscriptions import add_user, render_subscriptions
+        node = {
+            "id": "RU-Primary", "role": "entry", "country": "RU",
+            "publish": True, "address": "ru-in.example.com", "port": 443,
+            "public_key": "C" * 43, "short_id": "42",
+            "sni": "api.github.com", "path": "/users",
+            "fingerprint": "firefox", "mode": "auto",
+            "spx": "/spider-path", "host": "",
+            "x_padding_bytes": "100-1000",
+            "extra": {"mode": "auto", "scMaxEachPostBytes": "1000000",
+                      "xPaddingBytes": "100-1000"},
+        }
+        store = add_user({"version": 1, "users": {}}, "alice", UID)
+        src = self.root / "extended"
+        self.assertEqual(render_subscriptions(store, {"nodes": [node]}, src), 1)
+        manifest, contents = read_bundle(src)
+        self.assertEqual(len(contents), 1)
+        self.assertEqual(len(manifest["files"]), 1)
+        self.assertTrue(publish(src, self.dest, self.group)["changed"])
+
+    def test_rejects_extended_field_mismatch_and_unknown_params(self):
+        from urllib.parse import quote, urlencode
+        base = {
+            "encryption": "none", "security": "reality", "type": "xhttp",
+            "sni": "api.github.com", "fp": "firefox", "pbk": "C" * 43,
+            "sid": "42", "path": "/users", "mode": "auto",
+            "spx": "/spider-path", "host": "", "x_padding_bytes": "100-1000",
+            "extra": json.dumps({"mode": "auto", "scMaxEachPostBytes": "1000000",
+                                 "xPaddingBytes": "100-1000"}),
+        }
+        cases = [
+            {"unknown": "foo"},
+            {"spx": "bad-path"},
+            {"x_padding_bytes": "1000-1"},
+            {"extra": '{"mode":"packet-up"}'},
+            {"extra": '{"xPaddingBytes":"99-100"}'},
+            {"extra": '{"mode":"auto","mode":"auto"}'},
+        ]
+        for i, mutation in enumerate(cases):
+            with self.subTest(i=i):
+                params = dict(base)
+                params.update(mutation)
+                line = f"vless://{UID}@ru-in.example.com:443?" + urlencode(params) + "#RU-Primary\\n"
+                src = bundle(self.root / f"invalid-{i}", {TOKEN_A: base64.b64encode(line.encode()) + b"\\n"})
+                with self.assertRaises(PublishError):
+                    read_bundle(src)
+
     def test_validated_publication_is_private_and_idempotent(self):
         src = bundle(self.root / "one", {TOKEN_A: payload()})
         first = publish(src, self.dest, self.group)
