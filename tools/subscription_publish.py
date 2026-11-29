@@ -88,6 +88,13 @@ def _hostname(value):
     return False
 
 
+def _valid_padding(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,7}(?:-[0-9]{1,7})?", value):
+        return False
+    parts = [int(part) for part in value.split("-")]
+    return all(part <= 1000000 for part in parts) and parts[0] <= parts[-1]
+
+
 def _validate_payload(content):
     try:
         # Renderer writes a single base64 line and an optional final LF.
@@ -104,7 +111,8 @@ def _validate_payload(content):
             params = parse_qs(parsed.query, keep_blank_values=True, strict_parsing=True)
             if (parsed.scheme != "vless" or parsed.password is not None
                     or not _hostname(parsed.hostname) or not 1 <= (parsed.port or 0) <= 65535
-                    or parsed.path or set(params) != required
+                    or parsed.path or not required.issubset(params)
+                    or set(params) - required - {"spx", "host", "x_padding_bytes", "extra"}
                     or any(len(values) != 1 for values in params.values())):
                 raise ValueError
             values = {key: value[0] for key, value in params.items()}
@@ -118,6 +126,31 @@ def _validate_payload(content):
                     or any(c.isspace() or ord(c) < 32 or c in "?#" for c in values["path"])
                     or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", unquote(parsed.fragment))):
                 raise ValueError
+            if "spx" in values and (not values["spx"].startswith("/")
+                    or len(values["spx"]) > 2048
+                    or any(ord(c) <= 32 or ord(c) == 127 or c in "?#\\\\" for c in values["spx"])):
+                raise ValueError
+            if "host" in values and values["host"] != "" and not _hostname(values["host"]):
+                raise ValueError
+            if "x_padding_bytes" in values and not _valid_padding(values["x_padding_bytes"]):
+                raise ValueError
+            if "extra" in values:
+                extra = json.loads(values["extra"], object_pairs_hook=_unique_object)
+                if (not isinstance(extra, dict) or not extra
+                        or set(extra) - {"mode", "scMaxEachPostBytes", "xPaddingBytes"}
+                        or any(not isinstance(v, str) for v in extra.values())):
+                    raise ValueError
+                if "mode" in extra and extra["mode"] != values["mode"]:
+                    raise ValueError
+                if "scMaxEachPostBytes" in extra and (
+                        not re.fullmatch(r"[0-9]{1,9}", extra["scMaxEachPostBytes"])
+                        or not 1 <= int(extra["scMaxEachPostBytes"]) <= 100000000):
+                    raise ValueError
+                if "xPaddingBytes" in extra and (
+                        not _valid_padding(extra["xPaddingBytes"])
+                        or ("x_padding_bytes" in values
+                            and extra["xPaddingBytes"] != values["x_padding_bytes"])):
+                    raise ValueError
             if user_uuid is not None and identifier != user_uuid:
                 raise ValueError
             user_uuid = identifier
