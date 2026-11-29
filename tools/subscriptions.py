@@ -345,16 +345,20 @@ def _write_new_private(path, payload):
         raise
 
 
-def render_subscriptions(store, endpoints, output):
+def render_subscriptions(store, endpoints, output, subscription_format="vless-base64"):
     """Create a complete immutable private bundle, or leave the output unchanged."""
+    if subscription_format not in ("vless-base64", "vless-plain"):
+        _error("Unsupported subscription format", "Неподдерживаемый формат подписки.")
     validate_store(store)
     nodes = validate_endpoints(endpoints)
     bodies = {}
     for name, user in sorted(store["users"].items()):
         if user["enabled"]:
             lines = [_vless_link(user, node) for node in nodes]
-            bodies[user["token"]] = base64.b64encode(("\n".join(lines) + "\n").encode("utf-8")) + b"\n"
-    manifest = {"version": 1, "format": "vless-base64",
+            plain = ("\n".join(lines) + "\n").encode("utf-8")
+            bodies[user["token"]] = (base64.b64encode(plain) + b"\n"
+                                     if subscription_format == "vless-base64" else plain)
+    manifest = {"version": 1, "format": subscription_format,
                 "files": {token: hashlib.sha256(body).hexdigest() for token, body in sorted(bodies.items())}}
     manifest_body = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
     output = _safe_path(output)
@@ -464,6 +468,8 @@ def main(argv=None):
     render = commands.add_parser("render", help=t["render"])
     render.add_argument("--endpoints", required=True, help=t["endpoints"])
     render.add_argument("--output", required=True, help=t["output"])
+    render.add_argument("--format", choices=("vless-base64", "vless-plain"),
+                        default="vless-base64", help="Subscription wire format / Формат подписки")
     url = commands.add_parser("url", help=t["url"])
     url.add_argument("name")
     url.add_argument("--base-url", required=True, help=t["base_url"])
@@ -503,7 +509,7 @@ def main(argv=None):
                     print(name, t["enabled"] if user["enabled"] else t["disabled"])
             elif args.action == "render":
                 endpoints = strict_json(_read_private(args.endpoints))
-                count = render_subscriptions(store, endpoints, args.output)
+                count = render_subscriptions(store, endpoints, args.output, args.format)
                 print(t["rendered"].format(count=count))
             elif args.action == "url":
                 secret_url = subscription_url(store, args.name, args.base_url)
