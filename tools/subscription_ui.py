@@ -87,7 +87,7 @@ input::placeholder{color:#acb7c6}input:focus,select:focus{border-color:#8292f4;o
 .note strong{color:#2c3e60}.workflow{display:flex;align-items:center;gap:8px;margin-bottom:17px;flex-wrap:wrap}
 .step{padding:7px 10px;border:1px solid #e4eafa;border-radius:8px;color:#60718b;font-size:11px;font-weight:700;background:#f8faff}
 .step-arrow{font-size:12px;color:#a9b4c7}.publish-hint{font-size:12px;color:#7a8ba1;margin-top:12px}
-.section-anchor{scroll-margin-top:25px}.message{padding:15px 18px;border-radius:12px;background:#e7f7ed;border:1px solid #c9ecda;color:#177746;margin-bottom:22px;font-size:13px}
+.section-anchor{scroll-margin-top:25px}.button-space{margin-top:18px}.section-gap{margin-top:20px}.message{padding:15px 18px;border-radius:12px;background:#e7f7ed;border:1px solid #c9ecda;color:#177746;margin-bottom:22px;font-size:13px}
 .message.error{background:#fff0ef;border-color:#ffdbd8;color:#ae4141}
 .secret{overflow-wrap:anywhere;background:#f6f8fc;padding:16px;border:1px dashed #ccd5e5;border-radius:10px;font-size:12px;line-height:1.7}
 .security-footer{margin-top:22px;display:flex;gap:10px;align-items:flex-start;color:#8290a5;font-size:12px;line-height:1.6}
@@ -246,7 +246,7 @@ def page(dashboard):
             <form method="post">{hidden("publish")}
               <label for="bundle">Пакет для публикации</label><select id="bundle" name="bundle" required>{options}</select>
               <label for="confirm">Подтверждение</label><input id="confirm" name="confirm" autocomplete="off" placeholder="Введи PUBLISH" required>
-              <div style="margin-top:18px"><button {'disabled' if not bundles else ''}>Опубликовать через Ansible</button></div>
+              <div class="button-space"><button {'disabled' if not bundles else ''}>Опубликовать через Ansible</button></div>
             </form>
             <p class="publish-hint">Сначала создай пакет. Затем подтверди публикацию вручную.</p>
           </div>
@@ -294,12 +294,12 @@ def page(dashboard):
               {table}
             </section>
             {secret}
-            <section class="card section-anchor" id="subscriptions" style="margin-top:20px">
+            <section class="card section-anchor" id="subscriptions" class="section-gap">
               <div class="card-header"><div><h2>Сборка подписок</h2><p class="section-sub">Подготовка проверенного комплекта</p></div><span class="step">02</span></div>
               <div class="card-body">
                 <div class="workflow"><span class="step">Plain VLESS</span><span class="step-arrow">→</span><span class="step">v2RayTun</span><span class="step-arrow">→</span><span class="step">HTTPS</span></div>
                 <div class="note">Используются текущие параметры узлов и UUID из локального реестра. Пакет сохраняется приватно и проверяется перед публикацией.</div>
-                <form method="post">{hidden("render")}<div style="margin-top:18px"><button>Создать и проверить пакет</button></div></form>
+                <form method="post">{hidden("render")}<div class="button-space"><button>Создать и проверить пакет</button></div></form>
                 <p class="field-hint">После изменения пользователей собери новый пакет.</p>
               </div>
             </section>
