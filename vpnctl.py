@@ -36,7 +36,8 @@ MESSAGES = {
 PLAYBOOKS = {'ping':'ping.yml', 'status':'status.yml', 'backup':'backup.yml', 'clock':'clock.yml', 'discover':'discover.yml', 'bootstrap':'bootstrap.yml', 'stage':'stage.yml', 'activate':'activate.yml', 'publish-subscriptions':'publish-subscriptions.yml'}
 OFFLINE_COMMANDS = {'doctor': ('tools.doctor', 'main'), 'keys': ('tools.keygen', 'main'),
                     'validate': ('tools.verify', 'main'), 'plan': ('tools.plan', 'main'),
-                    'subscriptions': ('tools.subscriptions', 'main')}
+                    'subscriptions': ('tools.subscriptions', 'main'),
+                    'monitor': ('tools.monitor', 'main')}
 
 def parse():
  p=argparse.ArgumentParser(description='vpnctl / Console for Ansible infrastructure', allow_abbrev=False)
@@ -44,7 +45,7 @@ def parse():
  p.add_argument('--inventory', default='inventory/hosts.yml')
  sub=p.add_subparsers(dest='command',required=True)
  sub.add_parser('hosts',help='Show inventory file (no connections)')
- for command, helptext in [('doctor','Inspect this computer (offline)'), ('keys','Create local UUID/short ID and optional Reality keys'), ('validate','Validate topology offline'), ('plan','Print offline deployment plan'), ('subscriptions','Private subscription registry, URLs and bundles / Подписки')]:
+ for command, helptext in [('doctor','Inspect this computer (offline)'), ('keys','Create local UUID/short ID and optional Reality keys'), ('validate','Validate topology offline'), ('plan','Print offline deployment plan'), ('subscriptions','Private subscription registry, URLs and bundles / Подписки'), ('monitor','Read-only endpoint health checks / Мониторинг')]:
   sub.add_parser(command, help=helptext)
  renderer=sub.add_parser('render',help='Generate Xray/NGINX configs OFFLINE from private topology')
  renderer.add_argument('--topology',required=True)
@@ -73,7 +74,7 @@ def main():
   from importlib import import_module
   module, func=OFFLINE_COMMANDS[selected.command]
   params=selected.parameters
-  if selected.command in ('doctor','subscriptions') and not any(p == '--lang' or p.startswith('--lang=') for p in params):
+  if selected.command in ('doctor','subscriptions','monitor') and not any(p == '--lang' or p.startswith('--lang=') for p in params):
    params=['--lang',selected.lang]+params
   return getattr(import_module(module),func)(params)
  a=parse(); t=MESSAGES[a.lang]
