@@ -216,6 +216,8 @@ class PublisherTests(unittest.TestCase):
         # The publisher requires the directory to belong to its reader group.
         # Set that precondition so this test exercises unmanaged files/current.
         os.chown(self.dest, -1, os.getgid())
+        # mkdir mode is masked by the controller umask (often 077).
+        self.dest.chmod(0o750)
         (self.dest / "unrelated").write_text("keep me")
         with self.assertRaises(PublishError):
             publish(src, self.dest, self.group)
