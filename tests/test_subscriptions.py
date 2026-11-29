@@ -1,13 +1,22 @@
 import base64
+from copy import deepcopy
+from contextlib import redirect_stdout, redirect_stderr
+import hashlib
+from io import StringIO
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import uuid
 
 from tools.subscriptions import (
     SubscriptionError, add_user, atomic_private_json, load_store,
     render_subscriptions, validate_endpoints, vless_link, main,
+    validate_store, subscription_url,
 )
 
 NODE = {
@@ -52,7 +61,7 @@ class SubscriptionsTests(unittest.TestCase):
 
     def test_disallows_ip_endpoint(self):
         with self.assertRaises(SubscriptionError):
-            validate_endpoints({"nodes": [{**NODE, "address": "132.243.230.238"}]})
+            validate_endpoints({"nodes": [{**NODE, "address": "192.0.2.1"}]})
 
     def test_vless_link_contains_only_public_settings(self):
         user = {"uuid": str(uuid.uuid4()), "enabled": True, "token": "K" * 43}
@@ -73,11 +82,15 @@ class SubscriptionsTests(unittest.TestCase):
             output = root / "subscriptions"
             count = render_subscriptions(store, {"nodes": [NODE]}, output)
             self.assertEqual(count, 1)
-            filenames = [p for p in output.iterdir()]
+            filenames = [p for p in output.iterdir() if p.name != "manifest.json"]
             self.assertEqual(len(filenames), 1)
             self.assertEqual(filenames[0].name, store["users"]["alice"]["token"])
             self.assertEqual(filenames[0].stat().st_mode & 0o777, 0o600)
             self.assertEqual(output.stat().st_mode & 0o777, 0o700)
+            manifest = json.loads((output / "manifest.json").read_text())
+            self.assertEqual(manifest, {"version": 1, "format": "vless-base64", "files": {
+                filenames[0].name: hashlib.sha256(filenames[0].read_bytes()).hexdigest()}})
+            self.assertEqual((output / "manifest.json").stat().st_mode & 0o777, 0o600)
             decoded = base64.b64decode(filenames[0].read_bytes()).decode()
             self.assertIn("@ru-in.example.com:443", decoded)
             self.assertNotIn("NO-OUT", decoded)
@@ -113,6 +126,154 @@ class SubscriptionsTests(unittest.TestCase):
             store = load_store(path)
             self.assertNotIn(store["users"]["alice"]["token"], output.getvalue())
             self.assertNotIn(store["users"]["alice"]["uuid"], output.getvalue())
+
+    def test_default_firefox_and_invalid_transport_rejected_before_render(self):
+        user = {"uuid": str(uuid.uuid4())}
+        node = {key: value for key, value in NODE.items() if key != "fingerprint"}
+        self.assertIn("fp=firefox", vless_link(user, node))
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "bundle"
+            store = add_user({"version": 1, "users": {}}, "alice")
+            with self.assertRaises(SubscriptionError):
+                render_subscriptions(store, {"nodes": [NODE, {**NODE, "id": "RU2", "mode": "invalid"}]}, output)
+            self.assertFalse(output.exists())
+
+    def test_malformed_endpoint_types_and_private_fields_are_rejected(self):
+        for key, value in (("id", []), ("public_key", {}), ("short_id", 1),
+                           ("path", None), ("port", True), ("fingerprint", {}),
+                           ("mode", []), ("private_key", "secret"),
+                           ("sni", "192.0.2.1"), ("sni", "127.1"),
+                           ("address", "0177.0.0.1"), ("address", "0xc0.0x00.0x02.0x01"),
+                           ("path", "/unsafe\tpath"),
+                           ("path", "/unsafe\u2028path")):
+            with self.subTest(key=key, value=value), self.assertRaises(SubscriptionError):
+                validate_endpoints({"nodes": [{**NODE, key: value}]})
+
+    def test_malformed_registry_and_normalized_duplicate_uuid_rejected(self):
+        store = add_user({"version": 1, "users": {}}, "alice")
+        for bad in ({"version": True, "users": {}}, {"version": 1, "users": []},
+                    {"version": 1, "users": {3: store["users"]["alice"]}}):
+            with self.subTest(bad=bad), self.assertRaises(SubscriptionError):
+                validate_store(bad)
+        for key, value in (("uuid", 1), ("token", []), ("enabled", 1), ("unexpected", "secret")):
+            bad = deepcopy(store)
+            bad["users"]["alice"][key] = value
+            with self.subTest(key=key), self.assertRaises(SubscriptionError):
+                validate_store(bad)
+        duplicate = deepcopy(store)
+        duplicate["users"]["bob"] = {**duplicate["users"]["alice"], "token": "B" * 43,
+                                     "uuid": store["users"]["alice"]["uuid"].upper()}
+        with self.assertRaises(SubscriptionError):
+            validate_store(duplicate)
+
+    def test_duplicate_json_keys_and_insecure_private_files_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = root / "users.json"
+            store.write_text('{"version":1,"version":1,"users":{}}')
+            store.chmod(0o600)
+            with self.assertRaises(SubscriptionError):
+                load_store(store)
+            store.write_text('{"version":1,"users":{}}')
+            store.chmod(0o644)
+            with self.assertRaises(SubscriptionError):
+                load_store(store)
+            store.chmod(0o600)
+            alias = root / "alias"
+            alias.symlink_to(root, target_is_directory=True)
+            with self.assertRaises(SubscriptionError):
+                load_store(alias / "users.json")
+            os.link(store, root / "hardlink.json")
+            with self.assertRaises(SubscriptionError):
+                load_store(store)
+
+    def test_all_disabled_is_a_valid_empty_bundle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = add_user({"version": 1, "users": {}}, "alice")
+            store["users"]["alice"]["enabled"] = False
+            output = Path(tmp) / "bundle"
+            self.assertEqual(render_subscriptions(store, {"nodes": [NODE]}, output), 0)
+            self.assertEqual(json.loads((output / "manifest.json").read_text())["files"], {})
+            self.assertEqual({p.name for p in output.iterdir()}, {"manifest.json"})
+
+    def test_failed_render_leaves_no_partial_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output = root / "bundle"
+            store = add_user({"version": 1, "users": {}}, "alice")
+            with patch("tools.subscriptions._write_new_private", side_effect=OSError("secret-path")):
+                with self.assertRaises(OSError):
+                    render_subscriptions(store, {"nodes": [NODE]}, output)
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_url_origin_validation_and_explicit_secret_output(self):
+        store = add_user({"version": 1, "users": {}}, "alice")
+        token = store["users"]["alice"]["token"]
+        self.assertEqual(subscription_url(store, "alice", "https://SUB.example.com/"),
+                         "https://sub.example.com/s/" + token)
+        self.assertEqual(subscription_url(store, "alice", "https://sub.example.com:8443"),
+                         "https://sub.example.com:8443/s/" + token)
+        for url in ("http://sub.example.com", "https://192.0.2.1", "https://127.1",
+                    "https://alice:password@sub.example.com", "https://sub.example.com/s/",
+                    "https://sub.example.com?", "https://sub.example.com/#",
+                    "https://sub.example.com/?token=secret", "https://sub.example.com:0",
+                    "https://sub.example.com:65536", "https://sub.example.com:",
+                    "https://sub.example.com\n", "https://sub.example.com/#secret"):
+            with self.subTest(url=url), self.assertRaises(SubscriptionError):
+                subscription_url(store, "alice", url)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "users.json"
+            atomic_private_json(path, store)
+            out = StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(main(["--store", str(path), "url", "alice", "--base-url", "https://sub.example.com"]), 0)
+            self.assertEqual(out.getvalue().strip(), "https://sub.example.com/s/" + token)
+            out = StringIO()
+            target = Path(tmp) / "alice.txt"
+            with redirect_stdout(out):
+                self.assertEqual(main(["--store", str(path), "url", "alice", "--base-url", "https://sub.example.com", "--output", str(target)]), 0)
+            self.assertNotIn(token, out.getvalue())
+            self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(target.read_text().strip(), "https://sub.example.com/s/" + token)
+
+    def test_rotation_changes_only_token_and_disabled_urls_are_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "users.json"
+            old = add_user({"version": 1, "users": {}}, "alice")
+            atomic_private_json(path, old)
+            out = StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(main(["--store", str(path), "rotate", "alice"]), 0)
+                rotated = load_store(path)
+                self.assertEqual(main(["--store", str(path), "disable", "alice"]), 0)
+            self.assertEqual(old["users"]["alice"]["uuid"], rotated["users"]["alice"]["uuid"])
+            self.assertNotEqual(old["users"]["alice"]["token"], rotated["users"]["alice"]["token"])
+            self.assertNotIn(rotated["users"]["alice"]["token"], out.getvalue())
+            with self.assertRaises(SubscriptionError):
+                subscription_url(load_store(path), "alice", "https://sub.example.com")
+
+    def test_filesystem_errors_do_not_disclose_private_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "users.json"
+            store = add_user({"version": 1, "users": {}}, "alice")
+            atomic_private_json(path, store)
+            err = StringIO()
+            with patch("tools.subscriptions._read_private", side_effect=OSError("failure " + store["users"]["alice"]["token"])), redirect_stderr(err):
+                self.assertEqual(main(["--lang", "en", "--store", str(path), "list"]), 2)
+            self.assertNotIn(store["users"]["alice"]["token"], err.getvalue())
+            self.assertNotIn(str(path), err.getvalue())
+
+    def test_concurrent_cli_adds_preserve_every_user(self):
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "users.json"
+            processes = [subprocess.Popen([sys.executable, str(root / "vpnctl.py"), "subscriptions",
+                         "--store", str(path), "add", "user" + str(number)],
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for number in range(6)]
+            for process in processes:
+                stdout, stderr = process.communicate(timeout=15)
+                self.assertEqual(process.returncode, 0, stderr)
+            self.assertEqual(set(load_store(path)["users"]), {"user" + str(n) for n in range(6)})
 
 
 if __name__ == "__main__":

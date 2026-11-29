@@ -1,0 +1,8 @@
+---
+vpnctl_subscription_host: false
+# The existing NGINX stream dispatcher must send this domain's SNI here.
+# Set '443' only for a publisher with an otherwise unused public HTTPS port.
+vpnctl_subscription_listen: '127.0.0.1:9443'
+vpnctl_subscription_title: vpnctl
+# v2RayTun interprets this header in HOURS; it is a client refresh hint.
+vpnctl_subscription_update_hours: 1

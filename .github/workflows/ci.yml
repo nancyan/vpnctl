@@ -8,6 +8,7 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -17,12 +18,23 @@ jobs:
         run: |
           python -m pip install -r requirements.txt
           ansible-galaxy collection install -r requirements.yml
-      - name: Python checks
+      - name: Install local HTTPS integration dependencies
         run: |
-          python -m compileall -q vpnctl.py tests
+          sudo apt-get update -qq
+          sudo apt-get install -y nginx openssl
+      - name: Python checks
+        env:
+          VPNCTL_REQUIRE_NGINX_TESTS: '1'
+        run: |
+          python -m compileall -q vpnctl.py tools tests roles/subscription_site/files
           python -m unittest discover -s tests -v
       - name: Ansible syntax checks (offline)
         run: |
           for playbook in playbooks/*.yml; do
             ansible-playbook -i inventory/hosts.yml --syntax-check "$playbook"
           done
+      - name: Real publication and rollback on disposable runner
+        run: |
+          test_python="$(python -c 'import sys; print(sys.executable)')"
+          sudo --preserve-env=GITHUB_ACTIONS env PATH="$PATH" "$test_python" \
+            tests/integration_subscription_site.py --allow-system-test

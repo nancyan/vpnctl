@@ -2,11 +2,11 @@
 
 [English](#english) | [Русский](#русский)
 
-> **Experimental v0.3** — safe starting point, **not** a complete one-command VPN installer. There is no automatic Xray/3x-ui installation or failover configuration in this release.
+> **Experimental infrastructure tooling** — includes opt-in standalone Xray bootstrap/staged activation and HTTPS subscription publication. Full production VPN installation, 3x-ui user synchronization and automatic failover remain separate work. See the current [subscription guide](docs/subscriptions.en.md) / [инструкцию по подпискам](docs/subscriptions.ru.md).
 
 ## English
 
-`vpnctl` provides a small RU/EN command-line wrapper around Ansible to inspect SSH servers, collect backups, and deploy a static website. It is intended as the **first stage** of managing infrastructure as code, rather than replacing live 3x-ui SQLite-managed configuration.
+`vpnctl` provides a RU/EN command-line wrapper around Ansible to inspect SSH servers, collect backups, deploy a static website, bootstrap an isolated standalone Xray host, and publish private HTTPS subscriptions. It leaves existing 3x-ui-owned VPN configuration under 3x-ui control.
 
 ### Requirements
 
@@ -47,7 +47,7 @@ python3 vpnctl.py --lang en --inventory inventory/local.yml clock --host fi_in_2
 
 ## Русский
 
-`vpnctl` — компактная двуязычная консоль для Ansible. Первая версия позволяет проверять SSH-доступность серверов, состояние служб, создавать локальные резервные копии и публиковать статический сайт. **Это ещё не полноценная автоматическая установка VPN.**
+`vpnctl` — двуязычная консоль для Ansible: проверка SSH и служб, резервное копирование, публикация статического сайта, подготовка отдельного тестового Xray-сервера и HTTPS-подписки. Конфигурации действующих VPN-узлов, которыми управляет 3x-ui, остаются под управлением 3x-ui. Полная автоматическая установка рабочей VPN-цепочки пока не реализована.
 
 ### Подготовка
 
@@ -132,6 +132,29 @@ without a user-invoked Ansible command. Review playbooks before use.
 
 ## Experimental staged activation / Экспериментальная активация
 
-A fresh, expressly authorized **disposable test VPS** can use `activate` to promote an already-staged standalone Xray JSON after backup and syntax validation. The action is separated from `bootstrap` and `stage`, requires a single host and interactive `APPLY`, and attempts rollback if Xray restart or loopback listener check fails. It does **not** configure NGINX Stream, HTTPS certificates, DNS, or test an end-to-end VPN route. This feature is unverified on a real VPS. See [RU](docs/quickstart.ru.md) / [EN](docs/quickstart.en.md).
+A fresh, expressly authorized **disposable test VPS** can use `activate` to promote an already-staged standalone Xray JSON after backup and syntax validation. The action is separated from `bootstrap` and `stage`, requires a single host and interactive `APPLY`, and attempts rollback if Xray restart or loopback listener check fails. It does **not** configure NGINX Stream, HTTPS certificates, DNS, or test an end-to-end VPN route. The bootstrap/stage/activate sequence has been exercised on an isolated test VPS; this does not establish production readiness or automatic end-to-end routing. See [RU](docs/quickstart.ru.md) / [EN](docs/quickstart.en.md).
 
-На отдельном **тестовом VPS** команда `activate` сохраняет исходную конфигурацию, проверяет кандидата и перезапускает только самостоятельный Xray. При обнаруженной ошибке выполняется попытка отката. DNS, NGINX Stream, HTTPS и проверка VPN-маршрута остаются отдельными операциями. На реальном VPS процедура пока не испытана.
+На отдельном **тестовом VPS** команда `activate` сохраняет исходную конфигурацию, проверяет кандидата и перезапускает только самостоятельный Xray. При обнаруженной ошибке выполняется попытка отката. DNS, NGINX Stream, HTTPS и проверка VPN-маршрута остаются отдельными операциями. Последовательность bootstrap/stage/activate проверена на отдельном тестовом VPS; это не подтверждает готовность рабочего развёртывания всей VPN-цепочки.
+
+## HTTPS subscriptions / HTTPS-подписки
+
+**EN:** `subscriptions` manages a private user registry and generates VLESS + REALITY + XHTTP subscription bundles. `publish-subscriptions` atomically publishes a bundle through an explicitly selected NGINX host. Each user gets a stable HTTPS URL; endpoint changes preserve it, while disabling or rotating a token takes effect after republishing to every mirror. Only explicitly published RU entry nodes are included, and Firefox is the default fingerprint.
+
+The publisher can run on an existing RU server. It requires active NGINX, an existing valid TLS certificate and a configured public HTTPS route; it does not issue certificates, change DNS, configure failover or provision UUIDs in Xray/3x-ui. Revoking subscription retrieval does not revoke cached VPN credentials. Actual client import and refresh still require acceptance testing.
+
+**RU:** Команда `subscriptions` ведёт приватный реестр пользователей и собирает подписки VLESS + REALITY + XHTTP. Команда `publish-subscriptions` атомарно публикует набор через NGINX на одном явно указанном сервере. HTTPS-ссылка пользователя сохраняется при изменении входных узлов. Отключение или замена токена вступает в силу после повторной публикации на всех зеркалах. В профили попадают только разрешённые входные узлы РФ; fingerprint по умолчанию — Firefox.
+
+Для публикации подходит существующий RU-сервер с работающим NGINX, сертификатом и настроенным маршрутом HTTPS. Выпуск сертификатов, DNS, переключение серверов и создание UUID в Xray/3x-ui остаются отдельными операциями. Закрытие ссылки подписки не отзывает уже сохранённый VPN-доступ. Перед переносом пользователей нужно проверить импорт и обновление в их клиенте.
+
+- [English subscription guide](docs/subscriptions.en.md)
+- [Русская инструкция по подпискам](docs/subscriptions.ru.md)
+- [Publication architecture and failure behavior](docs/subscriptions-architecture.md)
+
+Local commands / Локальные команды:
+
+```bash
+python3 vpnctl.py --lang ru subscriptions --help
+python3 vpnctl.py --lang ru subscriptions --store private/users.json list
+```
+
+Follow the guide to migrate existing UUIDs, edit private endpoint data, generate a bundle, publish it and distribute the permanent subscription URL. All examples use documentation-only domains and addresses.

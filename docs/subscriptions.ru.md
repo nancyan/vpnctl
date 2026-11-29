@@ -1,80 +1,194 @@
-# vpnctl subscriptions: offline MVP / Подписки (первый этап)
+# Подписки vpnctl
 
-**Status:** prototype only. Offline rendering tested by unit tests; **not yet deployed as a subscription server**. Does not modify 3x-ui, DNS, NGINX, Xray, or production servers.
+[English](subscriptions.en.md) · [Архитектура](subscriptions-architecture.md)
 
-This module builds per-user, base64-encoded VLESS subscription responses for v2RayTun-style clients. Each user has a persistent VLESS UUID and an independent 32-byte random URL token. The same token remains valid when the RU entry address changes and the subscription is re-rendered. Tokens are credentials: protect and do not share them.
+`vpnctl` создаёт для каждого пользователя постоянную HTTPS-ссылку подписки, например `https://sub.example.com/s/<случайный-токен>`. По этой ссылке клиент получает актуальный список разрешённых входных узлов в РФ. Можно изменить адрес или параметры входного узла и опубликовать новый список, сохранив ссылку пользователя.
 
-## Create a private registry
+Реализованы локальный реестр пользователей, генерация подписок и публикация через NGINX. Публикация заменяет весь набор файлов атомарно на одном сервере. Команды управления пользователями сами по себе сервер не меняют: после них требуется заново сформировать и опубликовать набор.
+
+**Граница ответственности:** эта функция не добавляет пользователей в Xray/3x-ui, не меняет маршруты VPN, не выпускает сертификаты и не управляет DNS. Проверка HTTPS-подписки и проверка VPN-соединения — отдельные проверки. Совместимость импорта и обновления нужно подтвердить в используемой версии клиента перед переносом пользователей.
+
+## 1. Подготовить локальные данные
+
+Команды выполняются на компьютере с `vpnctl` — в Linux или Ubuntu в WSL. Для публикации нужны Ansible и рабочий SSH-доступ к выбранному серверу.
 
 ```bash
 cd ~/vpnctl
+source .venv/bin/activate
+umask 077
 mkdir -p private
 chmod 700 private
-python3 vpnctl.py --lang ru subscriptions --store private/users.json add alice
+```
+
+В `private/` хранятся реестр, параметры узлов, ссылки и собранные подписки. Эта папка исключена из Git. Файлы с UUID и токенами не размещаются в публичном репозитории или каталоге сайта.
+
+### Перенести существующего пользователя
+
+Используйте UUID, который **уже добавлен в нужный inbound каждого публикуемого RU-узла**. Это позволяет сохранить действующие параметры доступа. Ввод через `read` не записывает значение UUID в историю команд оболочки:
+
+```bash
+read -r -s -p 'UUID существующего пользователя: ' existing_uuid
+printf '\n'
+python3 vpnctl.py --lang ru subscriptions --store private/users.json \
+  add alice --uuid "$existing_uuid"
+unset existing_uuid
+
 python3 vpnctl.py --lang ru subscriptions --store private/users.json list
 ```
 
-To reuse an existing 3x-ui UUID during an eventual migration:
+Имя `alice` — локальная метка. Реестр содержит UUID для VLESS и отдельный случайный токен для подписки. Обычный вывод `add` и `list` не печатает эти значения.
+
+Если вызвать `add alice` без `--uuid`, будет создан новый UUID. Его нужно отдельно настроить на всех выбранных входных серверах, прежде чем выдавать подписку пользователю. Создание записи в реестре не предоставляет доступ к VPN автоматически.
+
+## 2. Описать входные узлы
 
 ```bash
-python3 vpnctl.py --lang ru subscriptions --store private/users.json add bob --uuid "EXISTING-USER-UUID"
+cp examples/subscription-endpoints.example.json private/subscription-endpoints.json
+chmod 600 private/subscription-endpoints.json
 ```
 
-**Important:** this only stores the UUID locally. It does not synchronize a client into 3x-ui or automatically grant access on an entry server.
+Откройте копию в редакторе и замените примеры реальными параметрами **входного RU-узла**. Пример намеренно содержит непригодный для подключения публичный ключ, чтобы его нельзя было случайно использовать как готовую конфигурацию.
 
-## Define public-facing RU entry endpoints
+| Поле | Что указать |
+| --- | --- |
+| `id` | Короткое имя профиля, например `RU-Primary` |
+| `role`, `country`, `publish` | Соответственно `entry`, `RU`, `true` |
+| `address` | DNS-имя доступного клиентам входного сервера |
+| `port` | Его внешний порт; не локальный порт Xray за NGINX |
+| `public_key`, `short_id`, `sni` | Параметры REALITY выбранного inbound |
+| `path`, `mode` | Путь и режим XHTTP, согласованные с сервером |
+| `fingerprint` | `firefox` по умолчанию; можно явно выбрать `chrome` |
 
-Create `private/subscription-endpoints.json` (private, mode 0600):
+В подписки допускаются только явно опубликованные RU entry-узлы с DNS-именами. FI-IN и NO-OUT в этот файл не добавляются. `country: RU` — утверждение оператора, а не проверка геолокации: убедитесь, что указали правильный входной сервер.
 
-```json
-{
-  "nodes": [
-    {
-      "id": "RU-Primary",
-      "role": "entry",
-      "country": "RU",
-      "publish": true,
-      "address": "ru-in.example.com",
-      "port": 443,
-      "public_key": "REPLACE_WITH_REAL_43_CHARACTER_PUBLIC_KEY_____",
-      "short_id": "a1b2c3d4",
-      "sni": "edge.example.com",
-      "path": "/connect-v1",
-      "fingerprint": "chrome"
-    }
-  ]
-}
-```
+Один UUID пользователя используется во всех профилях его подписки. Поэтому при двух RU-узлах этот UUID должен существовать на обоих. Публичный ключ и остальные параметры REALITY могут отличаться для каждого узла.
 
-Values are **examples**, not production credentials. `address` must be a DNS hostname, not an IP. `country: RU`, `role: entry`, and `publish: true` are explicit publishing gates. This validates metadata, **not physical geolocation**: the operator must independently ensure these hosts are approved Russian entry servers. Never include FI-IN-1, FI-IN-2, or NO-OUT in this file.
-
-## Render offline
+## 3. Собрать подписки
 
 ```bash
 python3 vpnctl.py --lang ru subscriptions --store private/users.json render \
   --endpoints private/subscription-endpoints.json \
-  --output private/subscriptions-out
+  --output private/subscriptions-001
 ```
 
-Each active user produces a private file named by their opaque subscription token, containing a base64-encoded list of VLESS links. Disabled users are omitted. The output directory must be absent or empty; rendering never overwrites a live publication directory.
+Папка результата должна отсутствовать либо быть пустой и иметь права `0700`. Для каждого включённого пользователя создаётся файл с base64-списком VLESS-ссылок. Имя файла — токен подписки; дополнительно создаётся `manifest.json` с контрольными суммами SHA-256. Файлы имеют права `0600`.
 
-A future HTTPS service can map a permanent address of the form `https://sub.aksellpllus.com/s/<token>` to that content, but **HTTPS serving, atomic publishing, access control, user expiry, real client refresh tests and domain failover are not yet implemented**. Never host the private registry itself under a public document root.
+Сначала проверяется весь набор параметров, затем записывается результат. Некорректный узел не должен оставлять частично собранный набор. Для следующей публикации используйте новую папку, например `private/subscriptions-002`. Набор без включённых пользователей допустим: его публикация удалит из выдачи все прежние подписки.
 
-## Disable, enable, rotate
+## 4. Подготовить сервер публикации
+
+Можно использовать уже оплаченный RU-сервер. Отдельный VPS для подписок не обязателен. Если нужны зеркала, один и тот же набор публикуется на каждом из выбранных RU-серверов.
+
+На сервере уже должны быть:
+
+- Debian/Ubuntu, работающий NGINX под systemd, Python 3, OpenSSL и группа `www-data`.
+- Действительный TLS-сертификат для домена подписок и его приватный ключ. Продление сертификата и перезагрузка NGINX после продления настраиваются отдельно.
+- Доступность домена по HTTPS из сетей пользователей.
+
+Скопируйте пример inventory в приватную папку и отредактируйте SSH-адрес, пользователя, домен и пути сертификата:
+
+```bash
+cp examples/subscription-inventory.example.yml private/subscription-inventory.yml
+chmod 600 private/subscription-inventory.yml
+```
+
+Если у вас уже есть рабочий inventory, можно добавить перечисленные переменные выбранному хосту в нём и использовать его путь в командах. Не заменяйте весь существующий inventory файлом примера.
+
+Основные переменные:
+
+```yaml
+vpnctl_subscription_host: true
+vpnctl_subscription_domain: sub.example.com
+vpnctl_subscription_certificate: /etc/letsencrypt/live/sub.example.com/fullchain.pem
+vpnctl_subscription_certificate_key: /etc/letsencrypt/live/sub.example.com/privkey.pem
+vpnctl_subscription_listen: '127.0.0.1:9443'
+vpnctl_subscription_title: 'My VPN'
+vpnctl_subscription_update_hours: 1
+```
+
+### Как подключить HTTPS к существующей схеме
+
+По умолчанию отдельный виртуальный хост подписок слушает `127.0.0.1:9443`. Это подходит для схемы, где публичный NGINX Stream на `443` направляет обычный HTTPS на этот локальный адрес. Используйте отдельное DNS-имя для подписок, отличающееся от SNI клиентского VPN-профиля. Домен подписок должен попадать в эту ветку Stream, а не в VPN-inbound. В текущую карту SNI роль изменения не вносит: проверьте соответствие до публикации.
+
+Поддерживается стандартная структура NGINX Debian/Ubuntu: последняя директива основного блока `http` должна быть `include /etc/nginx/sites-enabled/*;`, а управляемый файл `zz-vpnctl-subscriptions.conf` должен загружаться после существующих сайтов. Это сохраняет выбор прежнего HTTPS-сайта по умолчанию. Если HTTPS на `9443` уже настроен, ожидается точный слушатель `127.0.0.1:9443 ssl`; схема только с wildcard-слушателем, Stream на этом порту или нестандартный порядок включения требуют отдельного разбора. Роль остановится, сохранив существующие VPN-файлы.
+
+На отдельном HTTPS-хосте без занятого порта `443` допустимо установить `vpnctl_subscription_listen: '443'`. Роль откажется использовать этот режим, если найдёт конфликт с существующим слушателем или конфигурацией. Не выбирайте его на сервере, где `443` уже принадлежит NGINX Stream или Xray.
+
+Роль управляет собственным файлом `/etc/nginx/sites-enabled/zz-vpnctl-subscriptions.conf`, данными в `/var/lib/vpnctl/subscriptions` и вспомогательным скриптом публикации. Неизвестный существующий конфигурационный файл она не перезаписывает. Перед применением проверяются сертификат и синтаксис NGINX; при ошибке изменения собственного виртуального хоста откатываются.
+
+## 5. Опубликовать набор
+
+```bash
+python3 vpnctl.py --lang ru \
+  --inventory private/subscription-inventory.yml \
+  publish-subscriptions --host ru_primary \
+  --bundle private/subscriptions-001 --apply
+```
+
+Введите `APPLY`, когда консоль попросит подтвердить запуск. Для заранее настроенной автоматизации можно добавить `--yes`. Команда принимает один конкретный хост; публикация на все хосты inventory через `--all` не допускается.
+
+Файлы проверяются по манифесту, передаются в закрытый временный каталог, затем подготавливаются как отдельный выпуск. Указатель `current` атомарно переводится на полностью подготовленный выпуск. Новые запросы после публикации используют новый набор; запрос, уже открывший файл до переключения, может закончить передачу старого ответа. Это не транзакция между несколькими HTTP-запросами клиента. Блокировка не позволяет двум публикациям одновременно менять один каталог. На сервере NGINX получает доступ только на чтение к подготовленным данным; локальный реестр пользователей туда не переносится.
+
+Если есть зеркало `ru_backup`, опубликуйте **тот же набор** на него отдельной командой. Обновление нескольких серверов не является общей транзакцией. После частичного сбоя повторите публикацию на не обновившихся зеркалах.
+
+## 6. Получить ссылку и добавить её в клиент
+
+```bash
+python3 vpnctl.py --lang ru subscriptions --store private/users.json \
+  url alice --base-url https://sub.example.com \
+  --output private/alice.subscription-url
+```
+
+Команда сохраняет адрес с токеном в приватный файл. Если убрать `--output`, адрес будет явно выведен в терминал. Это намеренное раскрытие секрета: передавайте ссылку только соответствующему пользователю. Существующий файл команда не перезаписывает; после ротации сохраните новую ссылку под новым именем, например `private/alice-2.subscription-url`.
+
+`--base-url` принимает HTTPS-адрес с DNS-именем без логина, пароля, query-параметров и дополнительного пути. При необходимости разрешён явный номер TLS-порта. Итоговый путь всегда `/s/<token>`.
+
+В v2RayTun добавьте эту HTTPS-ссылку **как подписку**, затем обновите её список серверов и подключитесь к нужному профилю. Пользователи со старыми одиночными `vless://`-профилями должны один раз импортировать подписку. Изменение данных на сервере не превращает старый отдельный профиль в подписку.
+
+NGINX передаёт название профиля и `profile-update-interval`. По [документации v2RayTun](https://docs.v2raytun.com/overview/supported-headers) интервал задаётся в часах. Это подсказка клиенту; она не гарантирует обновление в фоне или автоматическое переключение сервера. Не добавляются вымышленные сведения о лимите трафика или сроке действия.
+
+## Проверка результата
+
+Публичная проверка HTTPS без секретного пути:
+
+```bash
+curl --silent --show-error --fail --max-time 10 \
+  --output /dev/null --write-out 'HTTPS: %{http_code}\n' \
+  https://sub.example.com/healthz
+```
+
+Ожидается `204`. Это проверяет доступность HTTPS-виртуального хоста, а не содержимое подписки или VPN.
+
+Далее импортируйте сохранённую ссылку в свой клиент: должны появиться только разрешённые RU-профили. Подключитесь и проверьте фактический выходной IP. Для теста обновления измените метку `id` одного узла, соберите новый набор и опубликуйте его. После обновления подписки клиент должен показать новое имя при прежней HTTPS-ссылке. Успешный CI не заменяет эту проверку в клиенте.
+
+## Обновление, отключение и замена токена
+
+| Задача | Локальное действие | Что требуется после него |
+| --- | --- | --- |
+| Сменить адрес или параметры входа | Изменить `private/subscription-endpoints.json` | Собрать новый набор и опубликовать на всех зеркалах |
+| Отключить выдачу подписки | `disable alice` | Собрать и опубликовать; прежний URL должен вернуть `404` |
+| Вернуть выдачу | `enable alice` | Собрать и опубликовать; прежний токен сохраняется |
+| Заменить утёкшую ссылку | `rotate alice` | Собрать и опубликовать; получить новую ссылку командой `url` и передать пользователю |
+| Полностью закрыть доступ к VPN | Отозвать UUID в Xray/3x-ui на всех входах | Дополнительно отключить подписку и опубликовать набор |
+
+Пример отключения:
 
 ```bash
 python3 vpnctl.py --lang ru subscriptions --store private/users.json disable alice
-python3 vpnctl.py --lang ru subscriptions --store private/users.json enable alice
-python3 vpnctl.py --lang ru subscriptions --store private/users.json rotate alice
+python3 vpnctl.py --lang ru subscriptions --store private/users.json render \
+  --endpoints private/subscription-endpoints.json \
+  --output private/subscriptions-002
+python3 vpnctl.py --lang ru --inventory private/subscription-inventory.yml \
+  publish-subscriptions --host ru_primary \
+  --bundle private/subscriptions-002 --apply
 ```
 
-After disable/rotate, re-render and atomically replace the eventual published content. Old subscription endpoints **must** be removed on publication; the current offline renderer does not revoke previously served files or revoke existing VLESS UUID access. Rotation changes the subscription URL and therefore requires communicating the new URL.
+**Отключение подписки и отзыв VPN-доступа — разные действия.** Полученные ранее VLESS-профили содержат UUID, и клиент может сохранить их. Ответ `404` по ссылке не удаляет такие профили и не разрывает действующие соединения. Автоматическая синхронизация UUID, сроков действия и квот с Xray/3x-ui в эту функцию не входит.
 
-## Security limitations and next phase
+При ротации меняется сама HTTPS-ссылка. При обычной смене адресов серверов токен и ссылка остаются прежними. Чтобы отзыв действовал везде, обязательно обновите все зеркала; старая копия набора продолжит обслуживать старый токен.
 
-- Registry and rendered content are ignored by Git under `private/`. Verify ignore status before use; never commit real identifiers, subscription tokens or private keys.
-- Tokens are 32 random bytes, encoded URL-safe; registry writes use mode 0600 in a private mode-0700 directory. Renderer creates private files (0600).
-- Metadata checks are not a substitute for physically verifying the server location and actual VPN path.
-- A subscription URL does **not** automatically switch VPN clients; v2RayTun behavior must be validated.
-- A subscription service alone does not replace an unavailable RU-IN; until a replacement is live, existing connections will fail.
-- Next: publish-only Ansible role for a dedicated, separately hosted subscription endpoint; atomic deployment/revocation; 3x-ui user synchronization via supported interface; integration tests in v2RayTun and simulated RU-IP replacement.
+## Доступность и хранение
+
+Постоянный домен отделяет адрес подписки от IP сервера. Он не создаёт резервный сервер и не устраняет время обновления DNS или клиентских настроек. Если единственный RU-узел недоступен, а подписки находятся на нём же, недоступны оба сервиса. Можно заранее разместить одинаковые подписки на втором уже существующем RU-узле и перенести DNS при необходимости; переключение DNS и проверка клиентских кешей остаются отдельными действиями.
+
+NGINX разрешает только запросы GET/HEAD к точному пути токена, не отдаёт манифест или список каталогов, отключает журналирование запросов данного виртуального хоста и кеширование файлов подписки. HTTPS-ссылка даёт доступ любому, кто её получил; base64 не шифрует содержимое. Храните резервную копию приватного реестра защищённой: без неё невозможно восстановить прежние токены пользователей.
