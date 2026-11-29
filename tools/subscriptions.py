@@ -32,7 +32,8 @@ LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 HOST_RE = re.compile(r"^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
 MODES = ("auto", "packet-up", "stream-up", "stream-one")
 NODE_FIELDS = {"id", "role", "country", "publish", "address", "port", "public_key",
-               "short_id", "sni", "path", "fingerprint", "mode"}
+               "short_id", "sni", "path", "fingerprint", "mode", "spx", "host",
+               "x_padding_bytes", "extra"}
 
 
 class SubscriptionError(ValueError):
@@ -275,6 +276,37 @@ def validate_endpoints(data):
             _error("Unsupported fingerprint", "Поддерживаются fingerprint firefox и chrome.")
         if node.get("mode", "auto") not in MODES:
             _error("Unsupported XHTTP mode", "Неподдерживаемый режим XHTTP.")
+        spx = node.get("spx")
+        if spx is not None and (not isinstance(spx, str) or not spx.startswith("/")
+                or len(spx) > 2048 or any(ord(c) <= 32 or ord(c) == 127 or c in "?#\\\\" for c in spx)):
+            _error("Invalid Reality spiderX path", "Некорректный путь Reality spiderX (spx).")
+        host = node.get("host")
+        if host is not None and (not isinstance(host, str) or len(host) > 253
+                or (host != "" and not _dns_hostname(host))):
+            _error("Invalid XHTTP host", "Некорректный host XHTTP.")
+        padding = node.get("x_padding_bytes")
+        if padding is not None and (not isinstance(padding, str)
+                or not re.fullmatch(r"[0-9]{1,7}(?:-[0-9]{1,7})?", padding)
+                or any(int(part) > 1000000 for part in padding.split("-"))
+                or ("-" in padding and int(padding.split("-")[0]) > int(padding.split("-")[1]))):
+            _error("Invalid XHTTP padding range", "Некорректный диапазон XHTTP padding.")
+        extra = node.get("extra")
+        if extra is not None:
+            if (not isinstance(extra, dict) or not extra
+                    or set(extra) - {"mode", "scMaxEachPostBytes", "xPaddingBytes"}
+                    or any(not isinstance(v, str) for v in extra.values())):
+                _error("Invalid XHTTP extra options", "Некорректные дополнительные параметры XHTTP.")
+            if "mode" in extra and extra["mode"] != node.get("mode", "auto"):
+                _error("Conflicting XHTTP modes", "Конфликт режимов XHTTP в mode и extra.")
+            if "scMaxEachPostBytes" in extra and (not re.fullmatch(r"[0-9]{1,9}", extra["scMaxEachPostBytes"])
+                    or not 1 <= int(extra["scMaxEachPostBytes"]) <= 100000000):
+                _error("Invalid XHTTP max POST bytes", "Некорректный размер POST для XHTTP.")
+            if "xPaddingBytes" in extra and (not re.fullmatch(r"[0-9]{1,7}(?:-[0-9]{1,7})?", extra["xPaddingBytes"])
+                    or any(int(part) > 1000000 for part in extra["xPaddingBytes"].split("-"))
+                    or ("-" in extra["xPaddingBytes"] and int(extra["xPaddingBytes"].split("-")[0]) > int(extra["xPaddingBytes"].split("-")[1]))):
+                _error("Invalid XHTTP extra padding", "Некорректный padding в extra.")
+            if "xPaddingBytes" in extra and padding is not None and extra["xPaddingBytes"] != padding:
+                _error("Conflicting XHTTP padding values", "Конфликт значений XHTTP padding.")
     return data["nodes"]
 
 
@@ -285,6 +317,11 @@ def _vless_link(user, node):
         "pbk": node["public_key"], "sid": node["short_id"],
         "path": node["path"], "mode": node.get("mode", "auto"),
     }
+    for optional in ("spx", "host", "x_padding_bytes"):
+        if optional in node:
+            params[optional] = node[optional]
+    if "extra" in node:
+        params["extra"] = json.dumps(node["extra"], separators=(",", ":"), ensure_ascii=True)
     return ("vless://" + _normal_uuid(user["uuid"]) + "@" + node["address"] + ":" + str(node["port"])
             + "?" + urlencode(params) + "#" + quote(node["id"], safe=""))
 
