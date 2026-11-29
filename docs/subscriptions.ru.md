@@ -58,6 +58,10 @@ chmod 600 private/subscription-endpoints.json
 | `public_key`, `short_id`, `sni` | Параметры REALITY выбранного inbound |
 | `path`, `mode` | Путь и режим XHTTP, согласованные с сервером |
 | `fingerprint` | `firefox` по умолчанию; можно явно выбрать `chrome` |
+| `spx` | Необязательный публичный Reality spiderX (`spx`), например `/spider-path` |
+| `host` | Необязательный XHTTP host; пустая строка сохраняет `host=` |
+| `x_padding_bytes` | Необязательный диапазон XHTTP padding, например `100-1000` |
+| `extra` | Необязательный объект настроек XHTTP: строковые `mode`, `scMaxEachPostBytes`, `xPaddingBytes` |
 
 В подписки допускаются только явно опубликованные RU entry-узлы с DNS-именами. FI-IN и NO-OUT в этот файл не добавляются. `country: RU` — утверждение оператора, а не проверка геолокации: убедитесь, что указали правильный входной сервер.
 
