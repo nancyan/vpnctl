@@ -95,11 +95,18 @@ def _valid_padding(value):
     return all(part <= 1000000 for part in parts) and parts[0] <= parts[-1]
 
 
-def _validate_payload(content):
+def _validate_payload(content, subscription_format="vless-base64"):
     try:
-        # Renderer writes a single base64 line and an optional final LF.
-        body = content[:-1] if content.endswith(b"\n") else content
-        decoded = base64.b64decode(body, validate=True).decode("utf-8")
+        if subscription_format == "vless-base64":
+            # Renderer writes a single base64 line and an optional final LF.
+            body = content[:-1] if content.endswith(b"\n") else content
+            decoded = base64.b64decode(body, validate=True).decode("utf-8")
+        elif subscription_format == "vless-plain":
+            decoded = content.decode("utf-8")
+            if not decoded.endswith("\n") or "\r" in decoded:
+                raise ValueError
+        else:
+            raise ValueError
         lines = decoded.splitlines()
         if not lines or len(lines) > 100:
             raise ValueError
@@ -171,7 +178,7 @@ def read_bundle(source):
         raise PublishError("Invalid bundle manifest") from exc
     if (not isinstance(manifest, dict) or set(manifest) != {"version", "format", "files"}
             or type(manifest["version"]) is not int or manifest["version"] != 1
-            or manifest["format"] != "vless-base64" or not isinstance(manifest["files"], dict)
+            or manifest["format"] not in ("vless-base64", "vless-plain") or not isinstance(manifest["files"], dict)
             or len(manifest["files"]) > MAX_FILES):
         raise PublishError("Unsupported bundle manifest")
     for token, digest in manifest["files"].items():
@@ -188,7 +195,7 @@ def read_bundle(source):
             raise PublishError("Bundle exceeds total size limit")
         if hashlib.sha256(content).hexdigest() != digest:
             raise PublishError("Bundle checksum mismatch")
-        _validate_payload(content)
+        _validate_payload(content, manifest["format"])
         contents[token] = content
     return manifest, contents
 

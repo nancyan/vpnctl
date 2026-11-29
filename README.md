@@ -158,3 +158,24 @@ python3 vpnctl.py --lang ru subscriptions --store private/users.json list
 ```
 
 Follow the guide to migrate existing UUIDs, edit private endpoint data, generate a bundle, publish it and distribute the permanent subscription URL. All examples use documentation-only domains and addresses.
+
+## Experimental v2RayTun subscription compatibility
+
+The subscription renderer defaults to `vless-base64`. For clients that accept
+individual VLESS links but show no profiles from a Base64 subscription, generate
+a **separate trial bundle** using the opt-in `--format vless-plain` switch:
+
+```bash
+python3 vpnctl.py subscriptions --store private/users.json render \
+  --endpoints private/endpoints.json \
+  --output private/subscriptions-plain-test \
+  --format vless-plain
+```
+
+Use your actual private store/endpoints paths, not the example paths above.
+The bundle format is recorded in `manifest.json`; the publisher checks the
+format, SHA-256 digests, and VLESS/REALITY/XHTTP parameters before making any
+changes. The existing Base64 output is unchanged by default. **Do not deploy
+this experiment over a working subscription without first confirming client
+compatibility in an isolated test.** A generated bundle contains credentials;
+never commit or share it.

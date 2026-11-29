@@ -135,6 +135,31 @@ class SubscriptionsTests(unittest.TestCase):
             with self.assertRaises(SubscriptionError):
                 render_subscriptions(store, {"nodes": [NODE]}, output)
 
+    def test_plain_vless_render_is_opt_in_and_private(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = add_user({"version": 1, "users": {}}, "alice")
+            output = root / "plain"
+            self.assertEqual(render_subscriptions(store, {"nodes": [NODE]}, output,
+                                                  "vless-plain"), 1)
+            token = store["users"]["alice"]["token"]
+            content = (output / token).read_bytes()
+            self.assertTrue(content.startswith(b"vless://"))
+            self.assertTrue(content.endswith(b"\n"))
+            self.assertEqual(content.count(b"vless://"), 1)
+            self.assertEqual((output / token).stat().st_mode & 0o777, 0o600)
+            manifest = json.loads((output / "manifest.json").read_text())
+            self.assertEqual(manifest["format"], "vless-plain")
+            self.assertEqual(manifest["files"][token], hashlib.sha256(content).hexdigest())
+
+    def test_unknown_subscription_format_rejected_without_creating_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = add_user({"version": 1, "users": {}}, "alice")
+            output = Path(tmp) / "invalid"
+            with self.assertRaises(SubscriptionError):
+                render_subscriptions(store, {"nodes": [NODE]}, output, "not-a-format")
+            self.assertFalse(output.exists())
+
     def test_registry_writes_private_and_no_symlink(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp) / "private"

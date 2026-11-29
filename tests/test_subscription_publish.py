@@ -70,6 +70,39 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(len(manifest["files"]), 1)
         self.assertTrue(publish(src, self.dest, self.group)["changed"])
 
+    def test_plain_bundle_is_accepted_and_published_without_reencoding(self):
+        plain = base64.b64decode(payload())
+        src = bundle(self.root / "plain", {TOKEN_A: plain})
+        manifest_path = src / "manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["format"] = "vless-plain"
+        manifest_path.write_text(json.dumps(manifest))
+        found, contents = read_bundle(src)
+        self.assertEqual(found["format"], "vless-plain")
+        self.assertEqual(contents[TOKEN_A], plain)
+        self.assertTrue(publish(src, self.dest, self.group)["changed"])
+        self.assertEqual((self.dest / "current" / TOKEN_A).read_bytes(), plain)
+
+    def test_plain_bundle_still_rejects_invalid_nodes_and_format_confusion(self):
+        valid_plain = base64.b64decode(payload())
+        cases = [
+            ("bad-address", valid_plain.replace(b"ru-in.example.com", b"192.0.2.1"), "vless-plain"),
+            ("not-vless", b"https://example.com/\n", "vless-plain"),
+            ("base64-as-plain", payload(), "vless-plain"),
+            ("plain-as-base64", valid_plain, "vless-base64"),
+            ("missing-newline", valid_plain.rstrip(b"\n"), "vless-plain"),
+            ("unknown-format", valid_plain, "vless-json"),
+        ]
+        for name, content, format_name in cases:
+            with self.subTest(name=name):
+                src = bundle(self.root / name, {TOKEN_A: content})
+                manifest_path = src / "manifest.json"
+                manifest = json.loads(manifest_path.read_text())
+                manifest["format"] = format_name
+                manifest_path.write_text(json.dumps(manifest))
+                with self.assertRaises(PublishError):
+                    read_bundle(src)
+
     def test_rejects_extended_field_mismatch_and_unknown_params(self):
         from urllib.parse import urlencode
         base = {
