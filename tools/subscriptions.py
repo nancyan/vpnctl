@@ -11,7 +11,7 @@ import re
 import secrets
 import sys
 import tempfile
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import quote, urlencode
 import uuid
 
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
@@ -98,8 +98,8 @@ def validate_endpoints(data):
         raise SubscriptionError("Expected nonempty nodes array")
     used = set()
     for node in data["nodes"]:
-        if not isinstance(node, dict) or node.get("role") != "entry" or node.get("publish") is not True:
-            raise SubscriptionError("Only explicitly published entry nodes can appear in subscriptions")
+        if not isinstance(node, dict) or node.get("role") != "entry" or node.get("publish") is not True or node.get("country") != "RU":
+            raise SubscriptionError("Only explicitly published RU entry nodes can appear in subscriptions")
         if node.get("id") in used or not LABEL_RE.fullmatch(str(node.get("id", ""))):
             raise SubscriptionError("Duplicate or invalid node id")
         used.add(node["id"])
