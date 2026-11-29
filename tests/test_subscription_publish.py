@@ -213,6 +213,9 @@ class PublisherTests(unittest.TestCase):
     def test_refuses_unmanaged_or_unsafe_current_destination(self):
         src = bundle(self.root / "one", {TOKEN_A: payload()})
         self.dest.mkdir(mode=0o750)
+        # The publisher requires the directory to belong to its reader group.
+        # Set that precondition so this test exercises unmanaged files/current.
+        os.chown(self.dest, -1, os.getgid())
         (self.dest / "unrelated").write_text("keep me")
         with self.assertRaises(PublishError):
             publish(src, self.dest, self.group)
