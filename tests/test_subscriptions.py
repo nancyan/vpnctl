@@ -13,6 +13,7 @@ from tools.subscriptions import (
 NODE = {
     "id": "RU-Primary",
     "role": "entry",
+    "country": "RU",
     "publish": True,
     "address": "ru-in.example.com",
     "port": 443,
@@ -44,6 +45,10 @@ class SubscriptionsTests(unittest.TestCase):
                     validate_endpoints({"nodes": [{**NODE, "role": role}]})
         with self.assertRaises(SubscriptionError):
             validate_endpoints({"nodes": [{**NODE, "publish": False}]})
+
+    def test_rejects_non_russian_endpoint(self):
+        with self.assertRaises(SubscriptionError):
+            validate_endpoints({"nodes": [{**NODE, "country": "NO"}]})
 
     def test_disallows_ip_endpoint(self):
         with self.assertRaises(SubscriptionError):
