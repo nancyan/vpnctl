@@ -72,6 +72,44 @@ class SubscriptionsTests(unittest.TestCase):
         self.assertIn("pbk=" + "A" * 43, link)
         self.assertNotIn("private", link)
 
+    def test_preserves_real_world_xhttp_and_reality_options(self):
+        from urllib.parse import parse_qs, urlsplit
+        user = {"uuid": str(uuid.uuid4())}
+        node = {**NODE, "sni": "api.github.com", "path": "/users",
+                "short_id": "42", "mode": "auto", "spx": "/sample-spider-path",
+                "host": "", "x_padding_bytes": "100-1000",
+                "extra": {"mode": "auto", "scMaxEachPostBytes": "1000000",
+                          "xPaddingBytes": "100-1000"}}
+        link = vless_link(user, node)
+        self.assertIn("fp=firefox", link)
+        params = parse_qs(urlsplit(link).query, keep_blank_values=True)
+        self.assertEqual(params["spx"], ["/sample-spider-path"])
+        self.assertEqual(params["host"], [""])
+        self.assertEqual(params["x_padding_bytes"], ["100-1000"])
+        self.assertEqual(params["path"], ["/users"])
+        self.assertEqual(params["sid"], ["42"])
+        self.assertEqual(params["sni"], ["api.github.com"])
+        self.assertEqual(params["extra"], [json.dumps(node["extra"], separators=(",", ":"))])
+        self.assertEqual(json.loads(params["extra"][0]), node["extra"])
+
+    def test_rejects_unsafe_or_conflicting_extended_options(self):
+        bad = [
+            ("spx", "not-absolute"), ("spx", "/bad\\nvalue"),
+            ("host", "192.0.2.1"), ("host", "example.com\\n"),
+            ("x_padding_bytes", "1000-100"), ("x_padding_bytes", "1;evil"),
+            ("extra", {"mode": "packet-up"}), ("extra", {"unknown": "x"}),
+            ("extra", {"scMaxEachPostBytes": "-1"}),
+            ("extra", {"scMaxEachPostBytes": "1000000000"}),
+            ("extra", {"xPaddingBytes": "1000-10"}),
+            ("extra", {"xPaddingBytes": "100-1000", "token": "private"}),
+        ]
+        for key, value in bad:
+            with self.subTest(key=key, value=value), self.assertRaises(SubscriptionError):
+                validate_endpoints({"nodes": [{**NODE, key: value}]})
+        with self.assertRaises(SubscriptionError):
+            validate_endpoints({"nodes": [{**NODE, "x_padding_bytes": "10-20",
+                                            "extra": {"xPaddingBytes": "20-30"}}]})
+
     def test_offline_render_is_base64_subscription_and_private(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
