@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "targets": [
+    {"name": "ru-in-tls", "kind": "tls", "host": "ru-in.example.com", "port": 443},
+    {"name": "subscriptions-health", "kind": "https", "host": "sub.example.com", "port": 443, "path": "/healthz", "expected_status": 204}
+  ]
+}
