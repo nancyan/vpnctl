@@ -183,6 +183,8 @@ class Dashboard:
         self.inventory = Path(inventory) if inventory else None
         self.publish_host = publish_host
         self.xui = XUIBridge(load_xui_config(xui_config)) if xui_config else None
+        if self.xui is not None:
+            self.xui.ensure_ssh_tunnel()
         self.csrf = secrets.token_urlsafe(32)
         self.last_message = None
         self.last_secret = None
