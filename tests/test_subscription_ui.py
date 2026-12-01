@@ -61,6 +61,25 @@ class DashboardTests(unittest.TestCase):
         self.app.mutate("url", {"name": ["alice"]})
         self.assertIn("https://sub.example.com/s/", page(self.app))
 
+    def test_styles_have_matching_csp_nonce(self):
+        import re
+        from tools.subscription_ui import content_security_policy
+        markup = page(self.app)
+        match = re.search(r'<style nonce="([^"]+)">', markup)
+        self.assertIsNotNone(match)
+        nonce = match.group(1)
+        self.assertIn("style-src 'nonce-" + nonce + "'", markup)
+        self.assertIn("style-src 'nonce-" + nonce + "'", content_security_policy(nonce))
+        self.assertIn(".topbar", markup)
+        self.assertIn("Управление подписками", markup)
+
+    def test_rotation_requires_manual_input_in_form(self):
+        self.app.mutate("add", {"name": ["alice"]})
+        markup = page(self.app)
+        self.assertIn('name="confirm" placeholder="ROTATE"', markup)
+        self.assertNotIn('type="hidden" name="confirm" value="ROTATE"', markup)
+        self.assertIn('>⋯ Ещё</summary>', markup)
+
     def test_disabling_user_removes_from_next_bundle_only(self):
         self.app.mutate("add", {"name": ["alice"]})
         self.app.mutate("disable", {"name": ["alice"]})
