@@ -7,6 +7,7 @@ import argparse
 import getpass
 import http.cookiejar
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -249,13 +250,13 @@ def setup(argv=None):
             raise XUIError("Unsupported authentication mode")
         XUIBridge(config).health()
         _private_directory(target.parent, create=True)
-        fd = target.open("x", encoding="utf-8")
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         try:
-            import os
-            os.chmod(target, 0o600)
-            with fd:
-                json.dump(config, fd)
-                fd.write("\n")
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                json.dump(config, stream)
+                stream.write("\n")
+                stream.flush()
+                os.fsync(stream.fileno())
         except BaseException:
             target.unlink(missing_ok=True)
             raise
