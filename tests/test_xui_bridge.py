@@ -13,6 +13,7 @@ class BridgeTests(unittest.TestCase):
         self.client = XUIBridge({
             "url": "http://127.0.0.1:15117", "inbound_id": 3, "api_token": TOKEN
         })
+        self.client.api_mode = "legacy"
         self.remote = {
             "id": 3, "protocol": "vless", "port": 443,
             "streamSettings": '{"security":"reality","network":"xhttp"}',
@@ -95,6 +96,51 @@ class BridgeTests(unittest.TestCase):
         self.assertFalse(self.client.set_enabled("vova", uid, False))
         self.assertTrue(self.client.set_enabled("vova", uid, True))
         self.assertTrue(self.remote["settings"]["clients"][0]["enable"])
+
+    def test_modern_clients_api_add_and_enable(self):
+        import json
+        uid = "d3c89c60-4c4f-44ff-bab2-6372a87f173f"
+        self.client.api_mode = "modern"
+        calls = []
+
+        def modern_api(method, path, data):
+            calls.append((method, path))
+            if path == "/add":
+                self.assertEqual(data["inboundIds"], [3])
+                client = data["client"]
+                self.assertEqual(client["id"], uid)
+                self.assertEqual(client["tgId"], 0)
+                self.remote["settings"]["clients"].append(dict(client))
+                return True
+            if path == "/update/vpnctl_vova":
+                self.assertEqual(data, {"enable": False})
+                self.remote["settings"]["clients"][0]["enable"] = False
+                return True
+            raise AssertionError(path)
+
+        self.client._client_api = modern_api
+        self.client.create("vova", uid)
+        self.client.set_enabled("vova", uid, False)
+        self.assertEqual(calls, [
+            ("POST", "/add"), ("POST", "/update/vpnctl_vova")
+        ])
+        self.assertFalse(self.remote["settings"]["clients"][0]["enable"])
+
+    def test_api_version_detected_by_read_only_request(self):
+        from tools.xui_bridge import XUIHttpError
+        self.client.api_mode = None
+        self.client._request_json = Mock(return_value={"success": True, "obj": []})
+        self.assertEqual(self.client._client_mode(), "modern")
+        self.client._request_json.assert_called_once_with(
+            "GET", "/panel/api/clients/list"
+        )
+        self.client.api_mode = None
+        self.client._request_json.side_effect = XUIHttpError(404)
+        self.assertEqual(self.client._client_mode(), "legacy")
+        self.client.api_mode = None
+        self.client._request_json.side_effect = XUIHttpError(401)
+        with self.assertRaises(XUIHttpError):
+            self.client._client_mode()
 
     def test_duplicate_email_rejected_without_post(self):
         uid = "12345678-1234-4234-8234-123456789abc"
