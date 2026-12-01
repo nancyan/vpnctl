@@ -1,0 +1,97 @@
+"""Offline contract tests for optional 3x-ui bridge (never contacts real servers)."""
+import unittest
+from unittest.mock import Mock
+
+from tools.xui_bridge import XUIBridge, XUIError, validate_config
+
+
+TOKEN = "a" * 48
+
+
+class BridgeTests(unittest.TestCase):
+    def setUp(self):
+        self.client = XUIBridge({
+            "url": "http://127.0.0.1:15117", "inbound_id": 3, "api_token": TOKEN
+        })
+        self.remote = {
+            "id": 3, "protocol": "vless", "port": 443,
+            "streamSettings": '{"security":"reality","network":"xhttp"}',
+            "settings": {"clients": []},
+        }
+        self.calls = []
+
+        def fake_api(method, endpoint, data=None):
+            self.calls.append((method, endpoint))
+            if endpoint == "/get/3":
+                return self.remote
+            if endpoint == "/addClient":
+                user = __import__("json").loads(data["settings"])["clients"][0]
+                self.remote["settings"]["clients"].append(dict(user))
+                return True
+            if endpoint.startswith("/updateClient/"):
+                user = __import__("json").loads(data["settings"])["clients"][0]
+                records = self.remote["settings"]["clients"]
+                for index, old in enumerate(records):
+                    if old["id"] == user["id"]:
+                        records[index] = dict(user)
+                        return True
+                raise AssertionError("Missing user")
+            raise AssertionError("Unexpected API route: " + endpoint)
+
+        self.client._api = fake_api
+
+    def test_unsafe_origins_rejected(self):
+        for origin in (
+            "http://132.243.230.238:5117",
+            "https://sub.aksellpllus.com",
+            "http://localhost:15117",
+            "http://127.0.0.1:15117/?token=x",
+            "http://evil@127.0.0.1:15117",
+            "http://127.0.0.1:15117/../../",
+        ):
+            with self.subTest(origin=origin):
+                with self.assertRaises(XUIError):
+                    validate_config({"url": origin, "inbound_id": 3, "api_token": TOKEN})
+
+    def test_create_toggle_preserves_uuid_and_profile_details(self):
+        uid = "12345678-1234-4234-8234-123456789abc"
+        self.assertTrue(self.client.create("vova", uid))
+        remote = self.remote["settings"]["clients"][0]
+        self.assertEqual(remote["email"], "vpnctl_vova")
+        self.assertEqual(remote["id"], uid)
+        self.assertEqual(remote["flow"], "")
+        self.assertEqual(remote["totalGB"], 0)
+        self.assertTrue(remote["enable"])
+        self.assertTrue(self.client.set_enabled("vova", uid, False))
+        self.assertFalse(remote is self.remote["settings"]["clients"][0])
+        self.assertFalse(self.remote["settings"]["clients"][0]["enable"])
+        self.assertFalse(self.client.set_enabled("vova", uid, False))
+        self.assertTrue(self.client.set_enabled("vova", uid, True))
+        self.assertTrue(self.remote["settings"]["clients"][0]["enable"])
+
+    def test_duplicate_email_rejected_without_post(self):
+        uid = "12345678-1234-4234-8234-123456789abc"
+        self.client.create("vova", uid)
+        before = len(self.calls)
+        with self.assertRaises(XUIError):
+            self.client.create("vova", "d3c89c60-4c4f-44ff-bab2-6372a87f173f")
+        self.assertEqual(len(self.calls), before + 1)  # read only, no addClient
+
+    def test_will_not_modify_unmanaged_or_different_uuid(self):
+        self.remote["settings"]["clients"] = [
+            {"email": "NatalyaRUFIN", "id": "12345678-1234-4234-8234-123456789abc", "enable": True},
+        ]
+        with self.assertRaises(XUIError):
+            self.client.set_enabled("NatalyaRUFIN", "12345678-1234-4234-8234-123456789abc", False)
+        self.assertTrue(self.remote["settings"]["clients"][0]["enable"])
+        self.assertNotIn(("POST", "/updateClient/12345678-1234-4234-8234-123456789abc"), self.calls)
+
+    def test_wrong_inbound_never_mutates(self):
+        self.remote["streamSettings"] = '{"security":"tls","network":"tcp"}'
+        with self.assertRaises(XUIError):
+            self.client.create("vova", "12345678-1234-4234-8234-123456789abc")
+        self.assertEqual([item[0] for item in self.calls], ["GET"])
+
+
+if __name__ == "__main__":
+    unittest.main()
