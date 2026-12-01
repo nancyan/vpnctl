@@ -1,7 +1,7 @@
 """Optional localhost-only adapter to an existing 3x-ui admin panel.
 
-No public panel calls, SSH orchestration, password logging, Xray config writes,
-or automatic publication. Intended to be used over an operator-owned SSH tunnel.
+No public panel calls, password logging, Xray config writes or automatic
+publication. Optional SSH forwarding uses existing operator SSH keys.
 """
 import argparse
 import getpass
@@ -25,6 +25,12 @@ from tools.subscriptions import _read_private, _safe_path, _private_directory, s
 
 class XUIError(ValueError):
     pass
+
+
+class XUIHttpError(XUIError):
+    def __init__(self, status):
+        self.status = status
+        super().__init__("3x-ui returned HTTP " + str(status))
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -96,6 +102,7 @@ class XUIBridge:
         )
         self.csrf = None
         self.logged_in = False
+        self.api_mode = None
 
     def ensure_ssh_tunnel(self):
         """Try to start a loopback SSH forward, only when operator opted in.
@@ -130,7 +137,8 @@ class XUIBridge:
             return False
 
     def _request_json(self, method, path, body=None, form=False, auth=True):
-        if not re.fullmatch(r"/[A-Za-z0-9_/-]+", path):
+        if (not re.fullmatch(r"/[A-Za-z0-9_./-]+", path)
+                or any(part in (".", "..") for part in path.split("/"))):
             raise XUIError("Unsafe 3x-ui API path")
         headers = {"Accept": "application/json"}
         if auth and self.config.get("api_token"):
@@ -153,8 +161,10 @@ class XUIBridge:
                 raw = response.read(6 * 1024 * 1024 + 1)
                 if len(raw) > 6 * 1024 * 1024:
                     raise XUIError("3x-ui response exceeded the size limit")
-        except (HTTPError, URLError, TimeoutError, OSError) as exc:
-            raise XUIError("3x-ui is unreachable or rejected the request; check tunnel and credentials") from exc
+        except HTTPError as exc:
+            raise XUIHttpError(exc.code) from exc
+        except (URLError, TimeoutError, OSError) as exc:
+            raise XUIError("3x-ui is unreachable; check the SSH tunnel") from exc
         try:
             reply = json.loads(raw)
         except (ValueError, UnicodeError) as exc:
@@ -194,6 +204,30 @@ class XUIBridge:
             raise XUIError("3x-ui rejected the operation; inspect the inbound in its panel")
         return reply.get("obj")
 
+    def _client_api(self, method, path, body=None):
+        self._login()
+        reply = self._request_json(method, "/panel/api/clients" + path, body)
+        if reply.get("success") is not True:
+            raise XUIError("3x-ui rejected a client operation; inspect the 3x-ui panel")
+        return reply.get("obj")
+
+    def _client_mode(self):
+        """Choose between new /clients and legacy /inbounds client API by GET."""
+        if self.api_mode is not None:
+            return self.api_mode
+        self._login()
+        try:
+            response = self._request_json("GET", "/panel/api/clients/list")
+        except XUIHttpError as exc:
+            if exc.status != 404:
+                raise
+            self.api_mode = "legacy"
+        else:
+            if response.get("success") is not True:
+                raise XUIError("3x-ui client API version could not be verified")
+            self.api_mode = "modern"
+        return self.api_mode
+
     def inbound(self):
         item = self._api("GET", "/get/" + str(self.inbound_id))
         if not isinstance(item, dict) or item.get("id") != self.inbound_id:
@@ -218,6 +252,7 @@ class XUIBridge:
 
     def health(self):
         self.inbound()
+        self._client_mode()
         return True
 
     def create(self, name, user_uuid):
@@ -231,10 +266,17 @@ class XUIBridge:
             "limitIp": 0, "totalGB": 0, "expiryTime": 0,
             "enable": True, "tgId": "", "subId": secrets.token_hex(10)
         }
-        self._api("POST", "/addClient", {
-            "id": self.inbound_id,
-            "settings": json.dumps({"clients": [client]}, separators=(",", ":"))
-        })
+        if self._client_mode() == "modern":
+            modern_client = dict(client)
+            modern_client["tgId"] = 0
+            self._client_api("POST", "/add", {
+                "client": modern_client, "inboundIds": [self.inbound_id]
+            })
+        else:
+            self._api("POST", "/addClient", {
+                "id": self.inbound_id,
+                "settings": json.dumps({"clients": [client]}, separators=(",", ":"))
+            })
         # A successful write must be confirmed before the local registry is saved.
         after = self.inbound()
         if not any(c.get("email") == email and c.get("id") == user_uuid
@@ -256,10 +298,15 @@ class XUIBridge:
             return False
         changed = dict(record)
         changed["enable"] = enabled
-        self._api("POST", "/updateClient/" + user_uuid, {
-            "id": self.inbound_id,
-            "settings": json.dumps({"clients": [changed]}, separators=(",", ":"))
-        })
+        if self._client_mode() == "modern":
+            # The current client API supports patch-like updates, preserving
+            # credentials, quota, subscription IDs and unrelated clients.
+            self._client_api("POST", "/update/" + email, {"enable": enabled})
+        else:
+            self._api("POST", "/updateClient/" + user_uuid, {
+                "id": self.inbound_id,
+                "settings": json.dumps({"clients": [changed]}, separators=(",", ":"))
+            })
         after = self.inbound()
         if not any(c.get("email") == email and c.get("id") == user_uuid
                    and c.get("enable") is enabled for c in after if isinstance(c, dict)):
