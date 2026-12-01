@@ -321,6 +321,15 @@ def page(dashboard, nonce=None):
         enabled = user["enabled"]
         op = "disable" if enabled else "enable"
         initial = esc(name[:1].upper())
+        remote_controls = ""
+        if remote_actions:
+            remote_controls = f'''<p style="margin-top:14px">Изменяет реальный VPN-доступ в 3x-ui. Действие допустимо только для клиента с совпадающими UUID и именем vpnctl_...</p>
+                 <form method="post">{hidden("xui_toggle", name)}
+                   <input type="hidden" name="desired" value="{'disable' if enabled else 'enable'}">
+                   <label for="remote-{esc(name)}">Введи {'BLOCK' if enabled else 'ENABLE'}</label>
+                   <input id="remote-{esc(name)}" name="confirm" placeholder="{'BLOCK' if enabled else 'ENABLE'}" autocomplete="off" required>
+                   <button class="{'danger' if enabled else 'secondary'} table-button">{'Отключить в 3x-ui' if enabled else 'Включить в 3x-ui'}</button>
+                 </form>'''
         rows.append(f"""
           <tr><td><span class="user-cell"><span class="user-avatar">{initial}</span><span class="user-name">{esc(name)}</span></span></td>
           <td><span class="chip {' ' if enabled else 'off'}">{'Активен' if enabled else 'Отключён'}</span></td>
@@ -330,13 +339,7 @@ def page(dashboard, nonce=None):
                <div class="row-more-panel">
                  <p>Управление доступом. Публикация нового пакета потребуется отдельно.</p>
                  <form method="post">{hidden(op, name)}<button class="secondary table-button">{'Отключить' if enabled else 'Включить'} пользователя</button></form>
-                 {f"""<p style="margin-top:14px">Управление реальным VPN-доступом в 3x-ui. Для пользователей, созданных вручную, потребуется проверка совпадения UUID и имени клиента.</p>
-                 <form method="post">{hidden("xui_toggle", name)}
-                   <input type="hidden" name="desired" value="{'disable' if enabled else 'enable'}">
-                   <label for="remote-{esc(name)}">Введи {'BLOCK' if enabled else 'ENABLE'}</label>
-                   <input id="remote-{esc(name)}" name="confirm" placeholder="{'BLOCK' if enabled else 'ENABLE'}" autocomplete="off" required>
-                   <button class="{'danger' if enabled else 'secondary'} table-button">{'Отключить в 3x-ui' if enabled else 'Включить в 3x-ui'}</button>
-                 </form>""" if remote_actions else ""}
+                 {remote_controls}
                  <p style="margin-top:14px">Смена токена сделает прежнюю ссылку недоступной после публикации.</p>
                  <form method="post">{hidden("rotate", name)}
                    <label for="rotate-{esc(name)}">Для смены введи ROTATE</label>
