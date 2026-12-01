@@ -22,6 +22,7 @@ from tools.subscriptions import (
     subscription_url,
 )
 from tools.subscription_publish import read_bundle, PublishError
+from tools.xui_bridge import XUIBridge, XUIError, load_xui_config
 
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE_RE = re.compile(r"ui-[a-f0-9]{24}\Z")
@@ -173,13 +174,17 @@ def private_bundles(directory):
 
 
 class Dashboard:
-    def __init__(self, store, endpoints, output, base_url, inventory=None, publish_host=None):
+    def __init__(self, store, endpoints, output, base_url, inventory=None, publish_host=None,
+                 xui_config=None):
         self.store = Path(store)
         self.endpoints = Path(endpoints)
         self.output = Path(output)
         self.base_url = base_url
         self.inventory = Path(inventory) if inventory else None
         self.publish_host = publish_host
+        self.xui = XUIBridge(load_xui_config(xui_config)) if xui_config else None
+        if self.xui is not None:
+            self.xui.ensure_ssh_tunnel()
         self.csrf = secrets.token_urlsafe(32)
         self.last_message = None
         self.last_secret = None
@@ -213,6 +218,32 @@ class Dashboard:
 
     def mutate(self, action, data):
         name = data.get("name", [""])[0]
+        if action == "xui_check":
+            if self.xui is None:
+                raise ValueError("3x-ui integration is not configured")
+            self.xui.health()
+            return "Соединение с VLESS REALITY + XHTTP inbound 3x-ui проверено."
+        if action == "xui_toggle":
+            if self.xui is None:
+                raise ValueError("3x-ui integration is not configured")
+            desired = data.get("desired", [""])[0]
+            if desired not in ("enable", "disable"):
+                raise ValueError("Invalid 3x-ui operation")
+            if data.get("confirm", [""])[0] != ("ENABLE" if desired == "enable" else "BLOCK"):
+                raise ValueError("Explicit confirmation required for VPN access change")
+            with registry_transaction(self.store) as store:
+                user = store["users"].get(name)
+                if user is None:
+                    raise ValueError("Unknown user")
+                # Never modify a 3x-ui client merely by matching UUID. The
+                # remote email must also match our explicit vpnctl_ prefix.
+                self.xui.set_enabled(name, user["uuid"], desired == "enable")
+                user["enabled"] = desired == "enable"
+                atomic_private_json(self.store, store)
+            self.last_secret = None
+            return ("Доступ в 3x-ui обновлён. Собери и опубликуй новый пакет, "
+                    "чтобы обновить также HTTPS-подписку.")
+
         if action in ("add", "disable", "enable", "rotate"):
             if action == "rotate" and data.get("confirm") != ["ROTATE"]:
                 raise ValueError("Rotation requires confirmation")
@@ -222,6 +253,11 @@ class Dashboard:
                 if action == "add":
                     uid = data.get("uuid", [""])[0].strip()
                     add_user(store, name, uid or None)
+                    # Blank UUID + configured integration explicitly means
+                    # provision an actual 3x-ui client before saving registry.
+                    # Existing UUIDs are imported locally, never re-created.
+                    if self.xui is not None and not uid:
+                        self.xui.create(name, store["users"][name]["uuid"])
                 else:
                     if name not in store["users"]:
                         raise ValueError("Unknown user")
@@ -231,6 +267,9 @@ class Dashboard:
                         store["users"][name]["enabled"] = action == "enable"
                 atomic_private_json(self.store, store)
             self.last_secret = None
+            if action == "add" and self.xui is not None and not data.get("uuid", [""])[0].strip():
+                return ("Клиент создан и проверен в 3x-ui, запись сохранена локально. "
+                        "Теперь собери и опубликуй пакет, затем открой персональную ссылку.")
             return "Реестр обновлён. Для применения изменений собери и опубликуй новый пакет."
         if action == "url":
             url = subscription_url(load_store(self.store), name, self.base_url)
@@ -246,7 +285,23 @@ class Dashboard:
             if data.get("confirm", [""])[0] != "PUBLISH":
                 raise ValueError("Type PUBLISH to authorize publication")
             folder = self.bundle_path(data.get("bundle", [""])[0])
-            read_bundle(folder)
+            manifest, contents = read_bundle(folder)
+            store = load_store(self.store)
+            # Block stale or incomplete selected bundles: publishing replaces all
+            # subscriptions on this host, including existing users.
+            expected = {
+                user["token"]: user["uuid"]
+                for user in store["users"].values() if user["enabled"]
+            }
+            if set(contents) != set(expected):
+                raise ValueError("Selected bundle omits or includes unexpected users; rebuild it")
+            for token, payload in contents.items():
+                lines = payload.decode("utf-8").splitlines()
+                if (manifest["format"] != "vless-plain" or not lines
+                        or any(not line.startswith("vless://")
+                               or urlsplit(line).username != expected[token]
+                               for line in lines)):
+                    raise ValueError("Selected bundle does not match the current users")
             # argv list, no shell. Only configured host/inventory, validated local bundle.
             command = [sys.executable, str(ROOT / "vpnctl.py"),
                        "--inventory", str(self.inventory),
@@ -279,10 +334,20 @@ def page(dashboard, nonce=None):
                 + (f'<input type="hidden" name="name" value="{esc(name)}">' if name else ""))
 
     rows = []
+    remote_actions = dashboard.xui is not None
     for name, user in sorted(users.items()):
         enabled = user["enabled"]
         op = "disable" if enabled else "enable"
         initial = esc(name[:1].upper())
+        remote_controls = ""
+        if remote_actions:
+            remote_controls = f'''<p style="margin-top:14px">Изменяет реальный VPN-доступ в 3x-ui. Действие допустимо только для клиента с совпадающими UUID и именем vpnctl_...</p>
+                 <form method="post">{hidden("xui_toggle", name)}
+                   <input type="hidden" name="desired" value="{'disable' if enabled else 'enable'}">
+                   <label for="remote-{esc(name)}">Введи {'BLOCK' if enabled else 'ENABLE'}</label>
+                   <input id="remote-{esc(name)}" name="confirm" placeholder="{'BLOCK' if enabled else 'ENABLE'}" autocomplete="off" required>
+                   <button class="{'danger' if enabled else 'secondary'} table-button">{'Отключить в 3x-ui' if enabled else 'Включить в 3x-ui'}</button>
+                 </form>'''
         rows.append(f"""
           <tr><td><span class="user-cell"><span class="user-avatar">{initial}</span><span class="user-name">{esc(name)}</span></span></td>
           <td><span class="chip {' ' if enabled else 'off'}">{'Активен' if enabled else 'Отключён'}</span></td>
@@ -290,8 +355,9 @@ def page(dashboard, nonce=None):
              <form method="post" class="inline">{hidden("url", name)}<button class="secondary table-button" title="Показать приватную HTTPS-ссылку">↗ Ссылка</button></form>
              <details class="row-more"><summary aria-label="Дополнительные действия">⋯ Ещё</summary>
                <div class="row-more-panel">
-                 <p>Управление доступом. Публикация нового пакета потребуется отдельно.</p>
-                 <form method="post">{hidden(op, name)}<button class="secondary table-button">{'Отключить' if enabled else 'Включить'} пользователя</button></form>
+                 <p>Локальная выдача и VPN-доступ в 3x-ui — разные действия. Изменение локальной выдачи применяется после публикации пакета.</p>
+                 <form method="post">{hidden(op, name)}<button class="secondary table-button">{'Убрать из выдачи' if enabled else 'Вернуть в выдачу'}</button></form>
+                 {remote_controls}
                  <p style="margin-top:14px">Смена токена сделает прежнюю ссылку недоступной после публикации.</p>
                  <form method="post">{hidden("rotate", name)}
                    <label for="rotate-{esc(name)}">Для смены введи ROTATE</label>
@@ -336,6 +402,16 @@ def page(dashboard, nonce=None):
           <div class="card-header"><h2>Публикация</h2></div>
           <div class="card-body"><p class="muted">Для публикации запусти панель с параметрами --inventory и --publish-host.</p></div></section>"""
 
+    remote_status = ""
+    if dashboard.xui is not None:
+        remote_status = (f"""<div class="note" style="margin-bottom:18px">
+            <strong>3x-ui подключается через локальный SSH-туннель.</strong>
+            <form method="post" style="margin-top:10px">{hidden("xui_check")}
+              <button type="submit" class="secondary">Проверить соединение с 3x-ui</button>
+            </form>
+            <p class="field-hint">При создании без UUID панель добавит отдельного клиента в выбранный VLESS inbound.
+            Для существующего UUID запись будет добавлена только в локальный реестр.</p>
+          </div>""")
     count = len(users)
     active = sum(user["enabled"] for user in users.values())
     table = (f'<div class="table-wrap"><table><thead><tr><th>Пользователь</th><th>Статус</th><th>Действия</th></tr></thead>'
@@ -392,10 +468,11 @@ def page(dashboard, nonce=None):
             <section class="card section-anchor" id="new-user">
               <div class="card-header"><div><h2>Добавить пользователя</h2><p class="section-sub">Новая персональная подписка</p></div><span class="header-label">НОВЫЙ</span></div>
               <div class="card-body">
+                {remote_status}
                 <form method="post">{hidden("add")}
                   <label for="name">Имя пользователя</label><input id="name" name="name" maxlength="64" placeholder="например, alice" required>
                   <label for="uuid">UUID клиента</label><input id="uuid" name="uuid" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" autocomplete="off">
-                  <p class="field-hint">Для действующего подключения укажи его UUID. Новый UUID нужно отдельно добавить в Xray — эта панель не создаёт серверную учётную запись.</p>
+                  <p class="field-hint">{'Оставь UUID пустым: будет автоматически создан отдельный клиент в 3x-ui. Укажи UUID только для импорта существующего пользователя без изменения 3x-ui.' if remote_actions else 'Для действующего подключения укажи его UUID. Без интеграции 3x-ui новый UUID нужно отдельно добавить на VPN-сервер.'}</p>
                   <button>＋ Создать пользователя</button>
                 </form>
               </div>
@@ -473,9 +550,14 @@ def make_handler(dashboard):
                 action = data.get("action", [""])[0]
                 message = dashboard.mutate(action, data)
                 dashboard.last_message = (message, False)
-            except (ValueError, SubscriptionError, PublishError, OSError, subprocess.TimeoutExpired) as exc:
+            except XUIError:
+                # Remote calls can fail after a successful write, so do not
+                # automatically retry or roll back unrelated live clients.
+                dashboard.last_message = (
+                    "3x-ui не подтвердил операцию. Проверь SSH-туннель и фактическое состояние клиента в 3x-ui перед повтором.", True)
+            except (ValueError, SubscriptionError, PublishError, OSError, subprocess.TimeoutExpired):
                 # Don't echo exception details: file/validation failures can contain credentials.
-                dashboard.last_message = ("Операция не выполнена. Проверь корректность данных и настройку панели.", True)
+                dashboard.last_message = ("Операция не выполнена. Проверь корректность данных, пакет и настройку панели.", True)
             self.reply()
     return Handler
 
@@ -488,6 +570,8 @@ def main(argv=None):
     parser.add_argument("--base-url", default="https://sub-test.aksellpllus.com")
     parser.add_argument("--inventory", default=None)
     parser.add_argument("--publish-host", default=None)
+    parser.add_argument("--xui-config", default=None,
+                        help="Private config for localhost-only 3x-ui SSH tunnel")
     parser.add_argument("--port", type=int, default=18766)
     args = parser.parse_args(argv)
     if not 1024 <= args.port <= 65535:
@@ -496,7 +580,8 @@ def main(argv=None):
         parser.error("--inventory and --publish-host must be provided together")
     try:
         dashboard = Dashboard(args.store, args.endpoints, args.output,
-                              args.base_url, args.inventory, args.publish_host)
+                              args.base_url, args.inventory, args.publish_host,
+                              args.xui_config)
         # Existing token registry must already exist; do not create an empty
         # registry that could accidentally revoke published subscriptions.
         load_store(dashboard.store)
