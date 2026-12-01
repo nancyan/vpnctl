@@ -237,10 +237,11 @@ def setup(argv=None):
         return 2
     print("First start an SSH tunnel: ssh -N -L 127.0.0.1:15117:127.0.0.1:5117 <RU-IN SSH alias>")
     port = input("Local forwarded port [15117]: ").strip() or "15117"
+    base_path = input("3x-ui web base path, if configured (example /my-panel/) []: ").strip()
     inbound_text = input("Existing VLESS REALITY XHTTP inbound numeric ID: ").strip()
     mode = input("Authentication: API token (1) or panel login (2) [1]: ").strip() or "1"
     try:
-        config = {"url": "http://127.0.0.1:" + port, "inbound_id": int(inbound_text)}
+        config = {"url": "http://127.0.0.1:" + port + base_path, "inbound_id": int(inbound_text)}
         if mode == "1":
             config["api_token"] = getpass.getpass("3x-ui API token (hidden): ")
         elif mode == "2":
