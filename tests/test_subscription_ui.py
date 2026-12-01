@@ -80,6 +80,44 @@ class DashboardTests(unittest.TestCase):
         self.assertNotIn('type="hidden" name="confirm" value="ROTATE"', markup)
         self.assertIn('>⋯ Ещё</summary>', markup)
 
+    def test_xui_provision_success_preserves_existing_user(self):
+        from unittest.mock import Mock
+        existing = "12345678-1234-4234-8234-123456789abc"
+        self.app.mutate("add", {"name": ["NatalyaRUFIN"], "uuid": [existing]})
+        before = dict(self.app.users()["NatalyaRUFIN"])
+        self.app.xui = Mock()
+        result = self.app.mutate("add", {"name": ["vova"], "uuid": [""]})
+        users = self.app.users()
+        self.assertIn("3x-ui", result)
+        self.assertEqual(users["NatalyaRUFIN"], before)
+        self.assertIn("vova", users)
+        self.app.xui.create.assert_called_once_with("vova", users["vova"]["uuid"])
+
+    def test_xui_failure_keeps_local_registry_unchanged(self):
+        from unittest.mock import Mock
+        from tools.xui_bridge import XUIError
+        self.app.xui = Mock()
+        self.app.xui.create.side_effect = XUIError("No tunnel")
+        with self.assertRaises(XUIError):
+            self.app.mutate("add", {"name": ["vova"], "uuid": [""]})
+        self.assertEqual(self.app.users(), {})
+
+    def test_xui_remote_disable_requires_explicit_confirmation(self):
+        from unittest.mock import Mock
+        uid = "12345678-1234-4234-8234-123456789abc"
+        self.app.mutate("add", {"name": ["vova"], "uuid": [uid]})
+        self.app.xui = Mock()
+        with self.assertRaises(ValueError):
+            self.app.mutate("xui_toggle", {
+                "name": ["vova"], "desired": ["disable"], "confirm": ["wrong"]
+            })
+        self.app.xui.set_enabled.assert_not_called()
+        self.app.mutate("xui_toggle", {
+            "name": ["vova"], "desired": ["disable"], "confirm": ["BLOCK"]
+        })
+        self.app.xui.set_enabled.assert_called_once_with("vova", uid, False)
+        self.assertFalse(self.app.users()["vova"]["enabled"])
+
     def test_disabling_user_removes_from_next_bundle_only(self):
         self.app.mutate("add", {"name": ["alice"]})
         self.app.mutate("disable", {"name": ["alice"]})
