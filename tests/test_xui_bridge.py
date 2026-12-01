@@ -53,6 +53,33 @@ class BridgeTests(unittest.TestCase):
                 with self.assertRaises(XUIError):
                     validate_config({"url": origin, "inbound_id": 3, "api_token": TOKEN})
 
+    def test_ssh_target_cannot_inject_options_or_shell(self):
+        for target in ("-oProxyCommand=bad", "root@host;echo", "root@host name"):
+            with self.subTest(target=target):
+                with self.assertRaises(XUIError):
+                    validate_config({
+                        "url": "http://127.0.0.1:15117",
+                        "inbound_id": 3, "api_token": TOKEN, "ssh_target": target,
+                    })
+
+    def test_optional_ssh_forward_is_loopback_only(self):
+        from unittest.mock import patch
+        config = {
+            "url": "http://127.0.0.1:15117",
+            "inbound_id": 3, "api_token": TOKEN,
+            "ssh_target": "ru-admin-alias",
+        }
+        bridge = XUIBridge(config)
+        with patch("tools.xui_bridge.socket.create_connection", side_effect=OSError):
+            with patch("tools.xui_bridge.subprocess.run") as runner:
+                runner.return_value.returncode = 0
+                self.assertTrue(bridge.ensure_ssh_tunnel())
+                argv = runner.call_args.args[0]
+                self.assertEqual(argv[0], "ssh")
+                self.assertIn("127.0.0.1:15117:127.0.0.1:5117", argv)
+                self.assertEqual(argv[-1], "ru-admin-alias")
+                self.assertIn("BatchMode=yes", argv)
+
     def test_create_toggle_preserves_uuid_and_profile_details(self):
         uid = "12345678-1234-4234-8234-123456789abc"
         self.assertTrue(self.client.create("vova", uid))
