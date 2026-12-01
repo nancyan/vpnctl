@@ -22,7 +22,7 @@ from tools.subscriptions import (
     subscription_url,
 )
 from tools.subscription_publish import read_bundle, PublishError
-from tools.xui_bridge import XUIBridge, load_xui_config
+from tools.xui_bridge import XUIBridge, XUIError, load_xui_config
 
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE_RE = re.compile(r"ui-[a-f0-9]{24}\Z")
@@ -283,7 +283,23 @@ class Dashboard:
             if data.get("confirm", [""])[0] != "PUBLISH":
                 raise ValueError("Type PUBLISH to authorize publication")
             folder = self.bundle_path(data.get("bundle", [""])[0])
-            read_bundle(folder)
+            manifest, contents = read_bundle(folder)
+            store = load_store(self.store)
+            # Block stale or incomplete selected bundles: publishing replaces all
+            # subscriptions on this host, including existing users.
+            expected = {
+                user["token"]: user["uuid"]
+                for user in store["users"].values() if user["enabled"]
+            }
+            if set(contents) != set(expected):
+                raise ValueError("Selected bundle omits or includes unexpected users; rebuild it")
+            for token, payload in contents.items():
+                lines = payload.decode("utf-8").splitlines()
+                if (manifest["format"] != "vless-plain" or not lines
+                        or any(not line.startswith("vless://")
+                               or urlsplit(line).username != expected[token]
+                               for line in lines)):
+                    raise ValueError("Selected bundle does not match the current users")
             # argv list, no shell. Only configured host/inventory, validated local bundle.
             command = [sys.executable, str(ROOT / "vpnctl.py"),
                        "--inventory", str(self.inventory),
@@ -337,8 +353,8 @@ def page(dashboard, nonce=None):
              <form method="post" class="inline">{hidden("url", name)}<button class="secondary table-button" title="Показать приватную HTTPS-ссылку">↗ Ссылка</button></form>
              <details class="row-more"><summary aria-label="Дополнительные действия">⋯ Ещё</summary>
                <div class="row-more-panel">
-                 <p>Управление доступом. Публикация нового пакета потребуется отдельно.</p>
-                 <form method="post">{hidden(op, name)}<button class="secondary table-button">{'Отключить' if enabled else 'Включить'} пользователя</button></form>
+                 <p>Локальная выдача и VPN-доступ в 3x-ui — разные действия. Изменение локальной выдачи применяется после публикации пакета.</p>
+                 <form method="post">{hidden(op, name)}<button class="secondary table-button">{'Убрать из выдачи' if enabled else 'Вернуть в выдачу'}</button></form>
                  {remote_controls}
                  <p style="margin-top:14px">Смена токена сделает прежнюю ссылку недоступной после публикации.</p>
                  <form method="post">{hidden("rotate", name)}
@@ -532,9 +548,14 @@ def make_handler(dashboard):
                 action = data.get("action", [""])[0]
                 message = dashboard.mutate(action, data)
                 dashboard.last_message = (message, False)
-            except (ValueError, SubscriptionError, PublishError, OSError, subprocess.TimeoutExpired) as exc:
+            except XUIError:
+                # Remote calls can fail after a successful write, so do not
+                # automatically retry or roll back unrelated live clients.
+                dashboard.last_message = (
+                    "3x-ui не подтвердил операцию. Проверь SSH-туннель и фактическое состояние клиента в 3x-ui перед повтором.", True)
+            except (ValueError, SubscriptionError, PublishError, OSError, subprocess.TimeoutExpired):
                 # Don't echo exception details: file/validation failures can contain credentials.
-                dashboard.last_message = ("Операция не выполнена. Проверь корректность данных и настройку панели.", True)
+                dashboard.last_message = ("Операция не выполнена. Проверь корректность данных, пакет и настройку панели.", True)
             self.reply()
     return Handler
 
