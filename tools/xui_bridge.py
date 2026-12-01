@@ -8,6 +8,8 @@ import getpass
 import http.cookiejar
 import json
 import os
+import socket
+import subprocess
 from pathlib import Path
 import re
 import secrets
@@ -43,7 +45,7 @@ def _object(value):
 
 def validate_config(data):
     if not isinstance(data, dict) or set(data) - {
-        "url", "inbound_id", "api_token", "username", "password"
+        "url", "inbound_id", "api_token", "username", "password", "ssh_target"
     }:
         raise XUIError("Unsupported 3x-ui connection settings")
     origin = data.get("url")
@@ -59,14 +61,20 @@ def validate_config(data):
     inbound_id = data.get("inbound_id")
     if type(inbound_id) is not int or inbound_id <= 0:
         raise XUIError("Provide the numeric ID of the existing VLESS inbound")
+    target = data.get("ssh_target")
+    if target is not None and (not isinstance(target, str)
+            or not re.fullmatch(r"(?:[A-Za-z0-9_.-]+@)?[A-Za-z0-9_.-]{1,253}", target)
+            or target.startswith("-")):
+        raise XUIError("Invalid SSH target alias")
+    credential_fields = set(data) - {"ssh_target"}
     token = data.get("api_token")
     user, password = data.get("username"), data.get("password")
     if token is not None:
-        if (set(data) != {"url", "inbound_id", "api_token"}
+        if (credential_fields != {"url", "inbound_id", "api_token"}
                 or not isinstance(token, str) or not 16 <= len(token) <= 4096
                 or any(ord(ch) <= 32 or ord(ch) >= 127 for ch in token)):
             raise XUIError("Invalid API token settings")
-    elif (set(data) != {"url", "inbound_id", "username", "password"}
+    elif (credential_fields != {"url", "inbound_id", "username", "password"}
           or not isinstance(user, str) or not 1 <= len(user) <= 128
           or not isinstance(password, str) or not 1 <= len(password) <= 4096):
         raise XUIError("Invalid login settings")
@@ -88,6 +96,38 @@ class XUIBridge:
         )
         self.csrf = None
         self.logged_in = False
+
+    def ensure_ssh_tunnel(self):
+        """Try to start a loopback SSH forward, only when operator opted in.
+
+        Uses existing SSH keys/known_hosts; BatchMode forbids any password prompt.
+        Never touches server files, Xray or firewall configuration.
+        """
+        target = self.config.get("ssh_target")
+        if not target:
+            return False
+        port = urlsplit(self.origin).port
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                return True
+        except OSError:
+            pass
+        args = [
+            "ssh", "-fN", "-o", "BatchMode=yes",
+            "-o", "StrictHostKeyChecking=yes",
+            "-o", "ExitOnForwardFailure=yes",
+            "-o", "ConnectTimeout=7",
+            "-L", "127.0.0.1:" + str(port) + ":127.0.0.1:5117",
+            target,
+        ]
+        try:
+            result = subprocess.run(
+                args, timeout=12, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, check=False
+            )
+            return result.returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return False
 
     def _request_json(self, method, path, body=None, form=False, auth=True):
         if not re.fullmatch(r"/[A-Za-z0-9_/-]+", path):
@@ -240,8 +280,11 @@ def setup(argv=None):
     base_path = input("3x-ui web base path, if configured (example /my-panel/) []: ").strip()
     inbound_text = input("Existing VLESS REALITY XHTTP inbound numeric ID: ").strip()
     mode = input("Authentication: API token (1) or panel login (2) [1]: ").strip() or "1"
+    ssh_target = input("SSH alias for automatic tunnel on next launches (optional): ").strip()
     try:
         config = {"url": "http://127.0.0.1:" + port + base_path, "inbound_id": int(inbound_text)}
+        if ssh_target:
+            config["ssh_target"] = ssh_target
         if mode == "1":
             config["api_token"] = getpass.getpass("3x-ui API token (hidden): ")
         elif mode == "2":
@@ -249,7 +292,9 @@ def setup(argv=None):
             config["password"] = getpass.getpass("3x-ui password (hidden): ")
         else:
             raise XUIError("Unsupported authentication mode")
-        XUIBridge(config).health()
+        bridge = XUIBridge(config)
+        bridge.ensure_ssh_tunnel()
+        bridge.health()
         _private_directory(target.parent, create=True)
         fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         try:
