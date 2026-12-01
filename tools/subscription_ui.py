@@ -284,12 +284,22 @@ def page(dashboard, nonce=None):
         op = "disable" if enabled else "enable"
         initial = esc(name[:1].upper())
         rows.append(f"""
-          <tr><td><span class="user-avatar">{initial}</span><span class="user-name">{esc(name)}</span></td>
+          <tr><td><span class="user-cell"><span class="user-avatar">{initial}</span><span class="user-name">{esc(name)}</span></span></td>
           <td><span class="chip {' ' if enabled else 'off'}">{'Активен' if enabled else 'Отключён'}</span></td>
           <td><div class="actions">
-             <form method="post" class="inline">{hidden("url", name)}<button class="secondary table-button" title="Показать секретную ссылку">Ссылка</button></form>
-             <form method="post" class="inline">{hidden(op, name)}<button class="secondary table-button">{'Отключить' if enabled else 'Включить'}</button></form>
-             <form method="post" class="inline">{hidden("rotate", name)}<input type="hidden" name="confirm" value="ROTATE"><button class="danger table-button" title="Сменить токен подписки">Сменить</button></form>
+             <form method="post" class="inline">{hidden("url", name)}<button class="secondary table-button" title="Показать приватную HTTPS-ссылку">↗ Ссылка</button></form>
+             <details class="row-more"><summary aria-label="Дополнительные действия">⋯ Ещё</summary>
+               <div class="row-more-panel">
+                 <p>Управление доступом. Публикация нового пакета потребуется отдельно.</p>
+                 <form method="post">{hidden(op, name)}<button class="secondary table-button">{'Отключить' if enabled else 'Включить'} пользователя</button></form>
+                 <p style="margin-top:14px">Смена токена сделает прежнюю ссылку недоступной после публикации.</p>
+                 <form method="post">{hidden("rotate", name)}
+                   <label for="rotate-{esc(name)}">Для смены введи ROTATE</label>
+                   <input id="rotate-{esc(name)}" name="confirm" placeholder="ROTATE" autocomplete="off" required>
+                   <button class="danger table-button">Сменить токен</button>
+                 </form>
+               </div>
+             </details>
           </div></td></tr>""")
 
     notice = ""
@@ -300,7 +310,7 @@ def page(dashboard, nonce=None):
     secret = ""
     if dashboard.last_secret:
         secret = f"""<section class="card section-anchor" id="secret-url">
-          <div class="card-header"><div><h2>Ссылка подписки</h2><p class="section-sub">Показывается только по запросу</p></div><span class="chip">Приватно</span></div>
+          <div class="card-header"><div><h2>Ссылка подписки</h2><p class="section-sub">Показывается только по запросу</p></div><span class="chip privacy">Приватно</span></div>
           <div class="card-body"><div class="secret">{esc(dashboard.last_secret)}</div>
             <p class="field-hint">Ссылка содержит секретный токен. Не публикуй её и не вставляй в открытые чаты.</p></div>
           </section>"""
@@ -310,9 +320,9 @@ def page(dashboard, nonce=None):
     if dashboard.inventory and dashboard.publish_host:
         publish_section = f"""
         <section class="card section-anchor" id="publish">
-          <div class="card-header"><div><h2>Публикация на HTTPS</h2><p class="section-sub">Последний шаг · применяется к серверу</p></div><span class="step">03</span></div>
+          <div class="card-header"><div><h2>Публикация на HTTPS</h2><p class="section-sub">Последний шаг · применяется к серверу</p></div><span class="header-label">ШАГ 03</span></div>
           <div class="card-body">
-            <div class="note"><strong>Хост: {esc(dashboard.publish_host)}</strong><div>Публикация заменит текущий набор подписок. Конфигурация Xray не меняется.</div></div>
+            <div class="note warn"><strong>Целевой сервер: {esc(dashboard.publish_host)}</strong><div>Публикация полностью заменит набор подписок на сервере. Убедись, что в новом пакете есть все действующие пользователи. Xray не изменяется.</div></div>
             <form method="post">{hidden("publish")}
               <label for="bundle">Пакет для публикации</label><select id="bundle" name="bundle" required>{options}</select>
               <label for="confirm">Подтверждение</label><input id="confirm" name="confirm" autocomplete="off" placeholder="Введи PUBLISH" required>
@@ -330,7 +340,7 @@ def page(dashboard, nonce=None):
     active = sum(user["enabled"] for user in users.values())
     table = (f'<div class="table-wrap"><table><thead><tr><th>Пользователь</th><th>Статус</th><th>Действия</th></tr></thead>'
              f'<tbody>{"".join(rows)}</tbody></table></div>'
-             if rows else '<div class="empty"><span class="empty-icon">◇</span>Пока нет пользователей. Добавь первого справа.</div>')
+             if rows else '<div class="empty"><span class="empty-icon">◇</span><strong>Пользователей пока нет</strong>Создай первого пользователя в форме справа.</div>')
     return f"""<!doctype html><html lang="ru"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="referrer" content="no-referrer">
@@ -348,48 +358,52 @@ def page(dashboard, nonce=None):
           <div class="side-note">Доступна только на этом компьютере. Без публичного порта и внешнего аккаунта.</div></div>
       </aside>
       <main class="main-content" id="overview">
-        <div class="topbar"><div><div class="eyebrow">Управление инфраструктурой / Подписки</div>
-          <h1>VPN подписки</h1><p class="subtitle muted">Пользователи, ссылки и публикация — в одном месте.</p></div>
-          <div class="top-chip"><span class="status-dot"></span>Локальная панель</div></div>
+        <div class="topbar"><div><div class="eyebrow"><span class="eyebrow-pip"></span>VPNCTL / CONTROL CENTER</div>
+          <h1>Управление подписками</h1><p class="subtitle">Одна панель для пользователей, персональных ссылок и безопасной публикации VPN-профилей.</p>
+          <div class="hero-footer">
+            <span class="hero-tag">◈ HTTPS · {esc(dashboard.base_url)}</span>
+            <a class="hero-link" href="#new-user">＋ Новый пользователь</a>
+          </div>
+        </div><div class="top-chip"><span class="status-dot"></span>Работает локально</div></div>
         {notice}
         <div class="kpis">
-          <div class="kpi"><div class="kpi-icon">♙</div><div class="kpi-num">{count}</div><div class="kpi-label">Всего пользователей</div></div>
-          <div class="kpi"><div class="kpi-icon">✓</div><div class="kpi-num">{active}</div><div class="kpi-label">Активные подписки</div></div>
-          <div class="kpi"><div class="kpi-icon">◇</div><div class="kpi-num">{len(bundles)}</div><div class="kpi-label">Локальные пакеты</div></div>
+          <div class="kpi"><div class="kpi-head"><span class="kpi-label">Пользователи</span><div class="kpi-icon">♙</div></div><div class="kpi-num">{count}</div><div class="kpi-hint">Всего в локальном реестре</div></div>
+          <div class="kpi"><div class="kpi-head"><span class="kpi-label">Активные записи</span><div class="kpi-icon">✓</div></div><div class="kpi-num">{active}</div><div class="kpi-hint">Будут включены в новый пакет</div></div>
+          <div class="kpi"><div class="kpi-head"><span class="kpi-label">Локальные пакеты</span><div class="kpi-icon">◇</div></div><div class="kpi-num">{len(bundles)}</div><div class="kpi-hint">Подготовлены на этом компьютере</div></div>
         </div>
         <div class="two-col">
-          <div>
+          <div class="primary-stack">
             <section class="card section-anchor" id="users">
-              <div class="card-header"><div><h2>Пользователи</h2><p class="section-sub">Управление доступом к подпискам</p></div><span class="step">01</span></div>
+              <div class="card-header"><div><h2>Пользователи</h2><p class="section-sub">Персональные ссылки и управление доступом</p></div><span class="header-label">ШАГ 01</span></div>
               {table}
             </section>
             {secret}
-            <section class="card section-anchor" id="subscriptions" class="section-gap">
-              <div class="card-header"><div><h2>Сборка подписок</h2><p class="section-sub">Подготовка проверенного комплекта</p></div><span class="step">02</span></div>
+            <section class="card section-anchor" id="subscriptions">
+              <div class="card-header"><div><h2>Подготовка подписок</h2><p class="section-sub">Собери один пакет со всеми активными пользователями</p></div><span class="header-label">ШАГ 02</span></div>
               <div class="card-body">
-                <div class="workflow"><span class="step">Plain VLESS</span><span class="step-arrow">→</span><span class="step">v2RayTun</span><span class="step-arrow">→</span><span class="step">HTTPS</span></div>
-                <div class="note">Используются текущие параметры узлов и UUID из локального реестра. Пакет сохраняется приватно и проверяется перед публикацией.</div>
+                <div class="workflow"><span class="step">01 · Пользователи</span><span class="step-arrow">→</span><span class="step">02 · Сборка</span><span class="step-arrow">→</span><span class="step">03 · Публикация</span></div>
+                <div class="note">Создастся новый локальный пакет со всеми активными пользователями и текущими параметрами узлов. Ничего не изменится на VPS, пока ты не подтвердишь публикацию.</div>
                 <form method="post">{hidden("render")}<div class="button-space"><button>Создать и проверить пакет</button></div></form>
-                <p class="field-hint">После изменения пользователей собери новый пакет.</p>
+                <p class="field-hint">Создавай новый пакет после каждого изменения списка пользователей.</p>
               </div>
             </section>
           </div>
           <div class="right-stack">
             <section class="card section-anchor" id="new-user">
-              <div class="card-header"><div><h2>Новый пользователь</h2><p class="section-sub">Добавление в локальный реестр</p></div><span class="step">+</span></div>
+              <div class="card-header"><div><h2>Добавить пользователя</h2><p class="section-sub">Новая персональная подписка</p></div><span class="header-label">НОВЫЙ</span></div>
               <div class="card-body">
                 <form method="post">{hidden("add")}
                   <label for="name">Имя пользователя</label><input id="name" name="name" maxlength="64" placeholder="например, alice" required>
                   <label for="uuid">UUID клиента</label><input id="uuid" name="uuid" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" autocomplete="off">
                   <p class="field-hint">Для действующего подключения укажи его UUID. Новый UUID нужно отдельно добавить в Xray — эта панель не создаёт серверную учётную запись.</p>
-                  <button>+ Добавить пользователя</button>
+                  <button>＋ Создать пользователя</button>
                 </form>
               </div>
             </section>
             {publish_section}
           </div>
         </div>
-        <div class="security-footer"><span>◈</span><span>Подписки и токены хранятся локально в private/. Ссылки появляются только после нажатия «Ссылка». Не открывай панель в интернет.</span></div>
+        <div class="security-footer"><span>◈</span><span>Локальная административная панель. Токены и UUID хранятся в private/. Показать ссылку можно только по запросу. Не публикуй этот интерфейс в интернет.</span></div>
       </main>
     </div></body></html>"""
 
