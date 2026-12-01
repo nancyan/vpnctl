@@ -43,7 +43,7 @@ class BridgeTests(unittest.TestCase):
 
     def test_unsafe_origins_rejected(self):
         for origin in (
-            "http://132.243.230.238:5117",
+            "http://192.0.2.10:5117",
             "https://sub.aksellpllus.com",
             "http://localhost:15117",
             "http://127.0.0.1:15117/?token=x",
